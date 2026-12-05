@@ -406,6 +406,14 @@ def test_manifest_has_what_the_bot_needs():
     callbacks = {s["callback_id"] for s in manifest["features"]["shortcuts"]}
     assert callbacks == {shortcuts.EDIT_SHORTCUT, shortcuts.DELETE_SHORTCUT}
     assert "commands" in manifest["oauth_config"]["scopes"]["bot"]
+    # Slack rejects message_metadata_posted without a metadata subscription
+    from nephthys.macros.forward import FORWARD_EVENT_TYPE
+
+    events = manifest["settings"]["event_subscriptions"]
+    assert "message_metadata_posted" in events["bot_events"]
+    assert events["metadata_subscriptions"] == [
+        {"app_id": "*", "event_type": FORWARD_EVENT_TYPE}
+    ]
 
 
 def test_extra_manifest_is_merged_not_replaced():

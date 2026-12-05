@@ -37,6 +37,8 @@ USER_SCOPES = [
     "search:read",
     "users:read",
 ]
+# Must match FORWARD_EVENT_TYPE in nephthys/macros/forward.py
+FORWARD_EVENT_TYPE = "nephthys_plus_forward"
 BOT_EVENTS = [
     "app_home_opened",
     "member_joined_channel",
@@ -112,6 +114,13 @@ def build_manifest(
             "event_subscriptions": {
                 "request_url": events_url,
                 "bot_events": list(BOT_EVENTS),
+                # Slack requires this alongside message_metadata_posted. The
+                # ?forward macro tags forwarded questions with this event
+                # type; "*" accepts it from any app, so one instance can
+                # forward into another's help channel.
+                "metadata_subscriptions": [
+                    {"app_id": "*", "event_type": FORWARD_EVENT_TYPE}
+                ],
             },
             "interactivity": {
                 "is_enabled": True,

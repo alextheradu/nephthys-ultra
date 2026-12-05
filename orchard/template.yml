@@ -1,8 +1,4 @@
-# Hack Club Orchard template for Nephthys.
-#
-# Creates the database, the bot and its public address in one go. Nothing has
-# to be typed in as an environment variable: after deploying, open the domain
-# and follow the setup wizard.
+# Hack Club Orchard template for Nephthys Ultra.
 apiVersion: leaf/v1
 kind: Template
 
@@ -66,7 +62,6 @@ resources:
     config:
       name: "{{ params.appName }}"
       image: "{{ params.image }}"
-      # One replica only: the bot runs scheduled jobs and keeps settings in memory
       replicas: 1
       ports:
         - name: http
