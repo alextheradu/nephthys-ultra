@@ -383,3 +383,18 @@ input[type="file"]::file-selector-button {
   border: 1.5px solid var(--hc-border); background: var(--hc-background); color: var(--hc-foreground); cursor: pointer;
 }
 input[type="file"]::file-selector-button:hover { background: var(--hc-surface-hover); }
+
+/* ------------------------------------------------------------ status pill */
+.tile { justify-content: space-between; min-height: 6.5rem; }
+.tile-value { overflow-wrap: normal; }
+.status-pill {
+  display: inline-flex; align-items: center; gap: 8px; align-self: flex-start;
+  font-weight: var(--hc-weight-bold); font-size: var(--hc-text-md); line-height: 1.2;
+  padding: 6px 14px 6px 12px; border-radius: var(--hc-radius-pill); white-space: nowrap;
+}
+.status-pill .dot { width: 10px; height: 10px; border-radius: 50%; background: currentColor; flex: none; }
+.status-pill.good { background: var(--good-soft); color: var(--good); }
+.status-pill.good .dot { box-shadow: 0 0 0 4px rgba(51, 214, 166, 0.22); animation: pulse 2.4s var(--hc-ease-standard) infinite; }
+.status-pill.bad { background: var(--bad-soft); color: var(--hc-red-text); }
+@keyframes pulse { 50% { box-shadow: 0 0 0 7px rgba(51, 214, 166, 0); } }
+.sidebar { padding-bottom: var(--hc-space-8); }

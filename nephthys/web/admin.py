@@ -433,6 +433,8 @@ async def overview(req: Request, user: User) -> Response:
     recent_query = ConfigChange.select(
         *ConfigChange.all_columns(), ConfigChange.user.username.as_alias("username")
     )
+    # Internal bookkeeping is in History, but is noise on the front page
+    recent_query = recent_query.where(ConfigChange.key.not_in(_internal_keys()))
     if not admin:
         recent_query = recent_query.where(_helper_visible())
     recent = await recent_query.order_by(ConfigChange.id, ascending=False).limit(6)
@@ -807,6 +809,11 @@ def _change_view(row: dict[str, Any]) -> dict[str, Any]:
         ),
         "admin_only": bool(defn and is_admin_only(defn)),
     }
+
+
+def _internal_keys() -> list[str]:
+    """Bookkeeping settings (setup state and the like) that nobody edits by hand."""
+    return [k for k, d in REGISTRY.items() if SECTIONS[d.section].hidden]
 
 
 def _helper_visible():

@@ -6,7 +6,7 @@
 <a class="banner warn link-banner" href="{{ href }}"><strong>{{ title }}</strong> {{ detail }}</a>
 {% endfor %}
 <div class="tiles">
-  <div class="tile"><span class="tile-value {{ 'good-text' if slack_state.slack == 'connected' else 'bad-text' }}">{{ slack_state.slack }}</span><span class="tile-label">Slack{% if slack_state.team %} · {{ slack_state.team }}{% endif %}</span></div>
+  <div class="tile"><span class="status-pill {{ 'good' if slack_state.slack == 'connected' else 'bad' }}"><span class="dot" aria-hidden="true"></span>{{ slack_state.slack | capitalize }}</span><span class="tile-label">Slack{% if slack_state.team %} · {{ slack_state.team }}{% endif %}</span></div>
   <div class="tile"><span class="tile-value">{{ open_tickets }}</span><span class="tile-label">open tickets</span></div>
   <div class="tile"><span class="tile-value">{{ total_tickets }}</span><span class="tile-label">tickets in total</span></div>
   <div class="tile"><span class="tile-value">{{ helpers }}</span><span class="tile-label">helpers</span></div>
