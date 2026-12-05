@@ -6,15 +6,16 @@
   <meta name="csrf" content="{{ csrf }}">
   <meta name="color-scheme" content="light dark">
   <title>{% block title %}{{ title | default("Settings") }}{% endblock %} · {{ app_title }}</title>
-  <link rel="icon" href="data:,">
+  <link rel="icon" href="/public/web/hackclub/flag-standalone.svg" type="image/svg+xml">
   <script src="/public/web/theme.js"></script>
+  <link rel="stylesheet" href="/public/web/hackclub/hackclub.css">
   <link rel="stylesheet" href="/public/web/app.css">
 </head>
 <body class="{% block body_class %}{% endblock %}">
 {% block shell %}
 <div class="shell">
   <aside class="sidebar" id="sidebar">
-    <a class="brand" href="/admin">{{ app_title }}</a>
+    <a class="brand" href="/admin"><img src="/public/web/hackclub/flag-standalone.svg" alt="Hack Club" width="44" height="25"><span>{{ app_title }}</span></a>
     <nav aria-label="Sections">
       {% for href, label in nav %}
       <a href="{{ href }}" {% if path == href or (href != "/admin" and path.startswith(href)) %}aria-current="page"{% endif %}>{{ label }}</a>

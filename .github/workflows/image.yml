@@ -45,3 +45,30 @@ jobs:
             SOURCE_COMMIT=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # Optional: roll the new image out to Orchard straight away.
+      # Set the repository variable ORCHARD_URL (the address of the Orchard
+      # dashboard, e.g. https://orchard.example) and the secret
+      # ORCHARD_DEPLOY_TOKENS (one deploy webhook token per instance, separated
+      # by spaces or new lines). Without them this step does nothing and
+      # instances pick up the new image when they are next restarted.
+      - name: Redeploy on Orchard
+        env:
+          ORCHARD_URL: ${{ vars.ORCHARD_URL }}
+          ORCHARD_DEPLOY_TOKENS: ${{ secrets.ORCHARD_DEPLOY_TOKENS }}
+          IMAGE: ghcr.io/${{ github.repository }}
+          TAG: sha-${{ github.sha }}
+        run: |
+          if [ -z "$ORCHARD_URL" ] || [ -z "$ORCHARD_DEPLOY_TOKENS" ]; then
+            echo "No Orchard deploy tokens configured; skipping."
+            exit 0
+          fi
+          failed=0
+          for token in $ORCHARD_DEPLOY_TOKENS; do
+            status=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "${ORCHARD_URL%/}/apiv1/webhooks/deploy" \
+              -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+              -d "{\"image\": \"$IMAGE\", \"tag\": \"$TAG\"}") || status=000
+            echo "Orchard answered $status"
+            case "$status" in 2*) ;; *) failed=1 ;; esac
+          done
+          exit $failed
