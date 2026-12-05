@@ -6,6 +6,7 @@ from slack_sdk.web.async_client import AsyncWebClient
 from nephthys.database.tables import TeamTag
 from nephthys.database.tables import User
 from nephthys.events.app_home_opened import open_app_home
+from nephthys.utils.permissions import can_edit_tags
 from nephthys.views.home import AppHomeView
 from nephthys.views.modals.create_team_tag import get_create_team_tag_modal
 
@@ -20,7 +21,7 @@ async def create_team_tag_view_callback(
     user_id = body["user"]["id"]
 
     user = await User.objects().where(User.slack_id == user_id).first()
-    if not user or not user.admin:
+    if not user or not can_edit_tags(user):
         logging.warning(f"Attempted to create tag by non-admin user <@{user_id}>")
         return
 
@@ -42,7 +43,7 @@ async def create_team_tag_btn_callback(
     trigger_id = body["trigger_id"]
 
     user = await User.objects().where(User.slack_id == user_id).first()
-    if not user or not user.admin:
+    if not user or not can_edit_tags(user):
         logging.warning(
             f"Attempted to open create tag modal by non-admin user <@{user_id}>"
         )

@@ -1,0 +1,36 @@
+{% extends "web/plain.jinja" %}
+{% block title %}Finish{% endblock %}
+{% block card %}
+<h1>Almost there</h1>
+
+<section class="option">
+  <h2>Start from another instance <span class="hint">optional</span></h2>
+  <p>The bot starts with a plain set of messages you can edit later. To copy messages, macros and tags from another instance, upload its export file.</p>
+  <form method="post" enctype="multipart/form-data" class="row">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <input type="file" name="file" accept="application/json,.json" required>
+    <button class="button" name="action" value="import">Import</button>
+  </form>
+</section>
+
+<section class="option">
+  <h2>Become the first admin</h2>
+  {% if sign_in_ready %}
+  <p>Sign in with Slack to finish. You become this instance's first admin, and the bot goes live.</p>
+  <p><a class="button primary wide" href="/login?go=1">Sign in with Slack and finish</a></p>
+  <details>
+    <summary>Sign-in not working?</summary>
+    {% endif %}
+    <p>Enter your Slack member ID instead (in Slack: your profile, the ⋮ menu, <em>Copy member ID</em>).</p>
+    <form method="post" class="row">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <input type="text" name="slack_id" value="{{ installer }}" placeholder="U0123456789" required aria-label="Slack member ID">
+      <button class="button {{ '' if sign_in_ready else 'primary' }}" name="action" value="manual">Finish</button>
+    </form>
+    {% if sign_in_ready %}
+  </details>
+  {% else %}
+  <p class="hint">Sign in with Slack needs the client ID and secret. You can add them later on the repair page.</p>
+  {% endif %}
+</section>
+{% endblock %}

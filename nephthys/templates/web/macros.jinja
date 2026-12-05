@@ -1,0 +1,64 @@
+{% extends "web/base.jinja" %}
+{% from "web/_fields.jinja" import sections_form %}
+{% block title %}Macros{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Macros</h1>
+  <p>Helpers type <code>?name</code> in a ticket thread and the bot replies with the message. Drag to reorder.</p>
+  <button type="button" class="button primary" data-macro-new>Add a macro</button>
+</div>
+<ul class="item-list" id="macro-list">
+  {% for m in macros %}
+  <li class="item {{ '' if m.enabled else 'off' }}" draggable="true" data-id="{{ m.id }}" data-macro="{{ m | tojson_safe | forceescape }}">
+    <span class="grip" aria-hidden="true">⋮⋮</span>
+    <div class="item-main">
+      <div class="item-title"><code>?{{ m.name }}</code>{% for a in m.aliases.split() %} <code class="alias">?{{ a }}</code>{% endfor %}
+        {% if not m.enabled %}<span class="badge">off</span>{% endif %}
+        {% if m.resolve_ticket %}<span class="badge">resolves</span>{% endif %}
+        {% if m.post_as_helper %}<span class="badge">as helper</span>{% endif %}
+      </div>
+      <div class="item-text">{{ m.message }}</div>
+    </div>
+    <button type="button" class="button small" data-macro-edit>Edit</button>
+  </li>
+  {% else %}
+  <li class="empty-note">No macros yet.</li>
+  {% endfor %}
+</ul>
+
+{{ sections_form(sections) }}
+
+<dialog id="macro-dialog" class="wide">
+  <form id="macro-form" class="stack">
+    <h2 id="macro-dialog-title">Macro</h2>
+    <label>Name <span class="hint">what helpers type after the question mark</span>
+      <input type="text" name="name" required maxlength="50" pattern="[a-zA-Z0-9_\-?]+">
+      <span class="field-error" data-error-for="name" hidden></span></label>
+    <label>Other names <span class="hint">optional, separated by spaces</span>
+      <input type="text" name="aliases" maxlength="200">
+      <span class="field-error" data-error-for="aliases" hidden></span></label>
+    <div class="field type-message">
+      <label class="label" for="macro-message">Message</label>
+      <div class="message-editor">
+        <div class="editor-pane">
+          <textarea id="macro-message" name="message" rows="5" required maxlength="3000" data-input></textarea>
+          <div class="chips"><button type="button" class="chip" data-insert="{user}">{user}</button><button type="button" class="chip more" data-more-chips>more…</button></div>
+        </div>
+        <div class="preview" data-preview></div>
+      </div>
+      <span class="field-error" data-error-for="message" hidden></span>
+    </div>
+    <label class="switch-row"><input type="checkbox" class="switch" name="resolve_ticket"> <span>Resolve the ticket after replying</span></label>
+    <label class="switch-row"><input type="checkbox" class="switch" name="can_run_on_closed"> <span>Can be used on a closed ticket</span></label>
+    <label class="switch-row"><input type="checkbox" class="switch" name="post_as_helper"> <span>Post with the helper's name and picture</span></label>
+    <label class="switch-row"><input type="checkbox" class="switch" name="enabled"> <span>Enabled</span></label>
+    <div class="actions">
+      <button type="button" class="button danger" data-macro-delete>Delete</button>
+      <span class="spacer"></span>
+      <button type="button" class="button" data-close>Cancel</button>
+      <button class="button primary">Save</button>
+    </div>
+  </form>
+</dialog>
+{% endblock %}
+{% block data %}<script type="application/json" id="globals">{{ globals | tojson_safe }}</script>{% endblock %}

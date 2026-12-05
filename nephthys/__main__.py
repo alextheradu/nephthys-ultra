@@ -1,27 +1,16 @@
 import asyncio
 import contextlib
 import logging
-from datetime import datetime
 
 import matplotlib
 import uvicorn
 from aiohttp import ClientSession
-from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from dotenv import load_dotenv
-from slack_bolt.adapter.socket_mode.async_handler import AsyncSocketModeHandler
 from starlette.applications import Starlette
 
-from nephthys.tasks.close_stale import close_stale_tickets
-from nephthys.tasks.daily_stats import send_daily_stats
-from nephthys.tasks.update_helpers import update_helpers
-from nephthys.utils.delete_thread import process_queue
+from nephthys import runtime
+from nephthys.config.legacy import load_settings
 from nephthys.utils.env import env
-from nephthys.utils.faq import refresh_faq_entries
-from nephthys.utils.logging import parse_level_name
-from nephthys.utils.logging import send_heartbeat
-from nephthys.utils.logging import setup_otel_logging
-from nephthys.utils.logging import SlackHandler
-from nephthys.utils.slack import app as slack_app
 from piccolo_conf import DB
 
 load_dotenv()
@@ -33,14 +22,7 @@ try:
 except ImportError:
     pass
 
-logging.basicConfig(level=logging.NOTSET)
-logging.root.setLevel(logging.NOTSET)
-stderr_logger = logging.StreamHandler()
-stderr_logger.setLevel(parse_level_name(env.log_level_stderr))
-stderr_logger.setFormatter(logging.Formatter(logging.BASIC_FORMAT))
-logging.getLogger().handlers = [stderr_logger, SlackHandler()]
-if env.otel_logs_url:
-    setup_otel_logging()
+runtime.setup_logging()
 
 # Prevent matplotlib from trying to open a window when generating graphs
 matplotlib.use("agg")
@@ -48,59 +30,17 @@ matplotlib.use("agg")
 
 @contextlib.asynccontextmanager
 async def main(_app: Starlette):
-    await send_heartbeat(":neodog_nom_verified: Bot is online!")
-
     async with ClientSession() as session:
         env.session = session
         await DB.start_connection_pool()
-
-        scheduler = AsyncIOScheduler(timezone="Europe/London")
-        if env.daily_summary:
-            scheduler.add_job(send_daily_stats, "cron", hour=0, minute=0)
-
-        if env.stale_ticket_days:
-            scheduler.add_job(
-                close_stale_tickets,
-                "interval",
-                hours=1,
-                max_instances=1,
-                next_run_time=datetime.now(),
-            )
-        else:
-            logging.debug("Stale ticket closing has not been configured")
-        if env.transcript.faq_canvas_id:
-            scheduler.add_job(
-                refresh_faq_entries,
-                "interval",
-                minutes=15,
-                max_instances=1,
-            )
-        scheduler.start()
-
-        delete_msg_task = asyncio.create_task(process_queue())
-        await update_helpers()
-        await refresh_faq_entries()
-        handler = None
-        if env.slack_app_token:
-            if env.environment == "production":
-                logging.warning(
-                    "You are currently running Socket mode in production. This is NOT RECOMMENDED - you should set up a proper HTTP server with a request URL."
-                )
-
-            handler = AsyncSocketModeHandler(slack_app, env.slack_app_token)
-            logging.info("Starting Socket Mode handler")
-            await handler.connect_async()
-
-        logging.info(f"Starting Uvicorn on port {env.port}")
+        mode = await load_settings()
+        await runtime.start(mode)
+        logging.info(f"Nephthys started mode={mode} configured={env.configured}")
 
         yield
-        await DB.close_connection_pool()
-        scheduler.shutdown()
-        delete_msg_task.cancel()
 
-        if handler:
-            logging.info("Stopping Socket Mode handler")
-            await handler.close_async()
+        await runtime.stop()
+        await DB.close_connection_pool()
 
 
 def start():
@@ -110,6 +50,8 @@ def start():
         port=env.port,
         log_level="info" if env.environment != "production" else "warning",
         reload=env.environment == "development",
+        proxy_headers=True,
+        forwarded_allow_ips="*",
     )
 
 

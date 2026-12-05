@@ -1,0 +1,13 @@
+{% extends "web/plain.jinja" %}
+{% block title %}Sign in{% endblock %}
+{% block card %}
+<h1>Sign in</h1>
+{% if ready %}
+<p>Use your Slack account. Members of the support team can change settings; anyone in the workspace can manage their own API keys.</p>
+<p><a class="button primary wide" href="/login?go=1&amp;next={{ (next or '/admin') | urlencode }}">Sign in with Slack</a></p>
+{% else %}
+<p>Sign in with Slack is not set up on this instance yet: it needs the Slack app's client ID and client secret.</p>
+<p><a class="button wide" href="/setup?to=repair">Open the repair page</a></p>
+<p class="hint">You will need the setup password.</p>
+{% endif %}
+{% endblock %}

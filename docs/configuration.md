@@ -1,162 +1,111 @@
-# Nephthys configuration options
+# Configuring Nephthys
 
-Nephthys is configured using environment variables, which can be set
-e.g. in Coolify or a Docker compose file, or loaded from a `.env` file.
+Everything is configured in the web UI at the bot's own address. Changes apply
+straight away; nothing needs a restart or a redeploy.
 
-For development, copying and editing the [`.env.sample`](../.env.sample)
-file is the easiest way to get started, but for production there are some
-more options and features that you may wish to configure.
+## Who can change what
 
-## Core environment variables
+| Who | How they get it | What they can do |
+| --- | --- | --- |
+| Anyone in the workspace | Sign in with Slack | Create API keys for the stats API (the Lobby) |
+| Helpers | Being a member of the team channel | Edit messages, macros and tags; see the change history |
+| Admins | See below | Everything: credentials, channels, features, AI, passthrough, users, export and import |
 
-These should always be configured.
+Admins are: whoever ran setup, the maintainer, the creator of the team channel,
+and anyone an admin promotes on the Users page. Where Slack lets the bot read
+them (an organisation admin's user token on Enterprise Grid), the team
+channel's managers are admins too. The Users page says whether that is working.
 
-<!-- prettier-ignore -->
-| Variable | Required? | Description | Default |
-| -------- | --------- | ----------- | ------- |
-| `ENVIRONMENT` | Required | Set to `production` for production or staging deployments | `development` |
-| `PORT` | Optional | HTTP server port | `3000` |
-| `SLACK_USER_TOKEN` | Required | Slack bot user token | _N/A_ |
-| `SLACK_BOT_TOKEN` | Required | Slack bot bot token | _N/A_ |
-| `SLACK_SIGNING_SECRET` | Required | Slack bot signing secret | _N/A_ |
-| `SLACK_MAINTAINER_ID` | Required | Slack user ID to ping on certain exceptions | _N/A_ |
-| `SLACK_HEARTBEAT_CHANNEL` | Required | Channel where "heartbeat" (debug) messages are set | _N/A_ |
-| `SLACK_TICKET_CHANNEL` | Required | Channel where unresolved threads will be kept | _N/A_ |
-| `SLACK_BTS_CHANNEL` | Required | Support team channel, used for permission checks | _N/A_ |
-| `SLACK_HELP_CHANNEL` | Required | Public channel where questions are asked | _N/A_ |
-| `DATABASE_URL` | Required | PostgreSQL database connection URL | _N/A_ |
-| `PROGRAM` | Required | Name of a transcript (see `transcripts/` folder) the bot will use for its strings | _N/A_ |
-| `APP_TITLE` | Required | A title to be shown to helpers at the top of the App Home, and in the Lobby | _N/A_ |
-| `BASE_URL` | Required | Public HTTPS URL that the bot's web server is accessible from | _N/A_ |
+## The pages
+
+- **Messages.** Every message the bot sends, with a live preview and a "send
+  test to me" button. Placeholders in curly braces are filled in when the
+  message is sent; the ones each message accepts are shown under it.
+- **Macros.** Replies helpers trigger by typing `?name` in a thread. Add your
+  own, give them other names, reorder them, switch the built-in ones off.
+- **Tags.** Team tags and category tags.
+- **Features.** A switch for every part of the bot, with its numbers next to it.
+- **AI.** Provider, API key, a model per task, and the prompts (under
+  Advanced, each with reset to default).
+- **Channels.** Where the bot works and who the maintainer is.
+- **Slack app.** Credentials, socket mode, the app manifest, and an "extra
+  manifest" box for your own scopes, commands and events.
+- **Passthrough.** See below.
+- **Integrations.** Flaron, Prometheus, an uptime ping, logging.
+- **Users.** Helpers and admins, and why each has their role.
+- **Export / Import.** See below.
+- **History.** Every change, who made it, and a roll back button.
+- **Status.** Slack connection, missing permissions, scheduled jobs, the recent
+  log, and a switch to pause the bot.
+
+Secrets (tokens, API keys) are write-only: the UI shows whether one is set and
+its last four characters, never the value. They are encrypted in the database.
+
+## Moving settings between instances
+
+**Export** downloads a JSON file. Tick what to include: messages, macros,
+tags, features, AI settings, integrations, passthrough, channels, credentials.
+Channels and credentials are off by default because they differ per instance.
+Credentials are encrypted with a passphrase you choose.
+
+**Import** reads such a file, lets you pick which parts to apply, and shows
+exactly what would change before anything does. Macros and tags can be merged
+into what is there or replace it. Settings the file gets wrong are skipped and
+listed; the rest still import. Imports show up in History.
+
+## Passthrough: your own code on the same Slack app
+
+A Slack app has one request URL, and Nephthys owns it. With passthrough on,
+Nephthys handles what is hers and forwards everything else to a URL you set,
+so your own server can add buttons, shortcuts, slash commands, modals and
+events to the same bot.
+
+- Requests are forwarded unchanged, with Slack's signature headers. Verify
+  them with the app's signing secret, exactly as if Slack had called you.
+- For buttons, commands and modals your server's response is passed back to
+  Slack, so answer within the time limit (2.5 seconds by default). If your
+  server is slow or down, Slack still gets an empty OK.
+- Events are forwarded in the background. That includes events Nephthys has a
+  handler for but ignores, such as messages outside the help channel. Tick
+  "also copy events Nephthys handles" to receive everything.
+- Add the scopes, commands and events your code needs in **Slack app, Extra
+  manifest**. It is merged into the manifest Nephthys generates.
+- Passthrough needs Slack to call this site, so it does not work in socket
+  mode.
+
+The page has a "send test request" button and a log of recent forwards.
+
+## Message shortcuts
+
+Helpers can fix or remove a message the bot posted: in Slack open the message's
+menu, More message shortcuts, then **Edit bot message** or **Delete bot
+message**. Buttons on an edited message are kept. Both are recorded in History.
+The switch is in Features.
+
+## Environment variables
+
+Only three, all set by the Orchard template:
+
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | The Postgres database, where all settings live |
+| `SECRET_KEY` | Encrypts secrets in the database and signs sessions. Never change it |
+| `SETUP_PASSWORD` | Opens the setup wizard and the repair page |
+
+Optional: `PORT` (default 3000) and `ENVIRONMENT=development` for local work.
+
+Without `SECRET_KEY` the bot runs in legacy mode: it reads the old environment
+variables and the web UI is off. See
+[Upgrading an instance from before the web UI](deployment.md#upgrading-an-instance-from-before-the-web-ui).
 
 ## AI provider
 
-It is highly recommended to configure an AI provider, which is used to generate ticket titles and categories using an LLM.
+Any OpenAI-compatible API works. The default is
+[Hack Club AI](https://ai.hackclub.com/). Nephthys sends Slack messages to the
+model, so to comply with the
+[Slack scraping policy](https://news.hackclub.com/news/scraping-use-policy/)
+use a provider that does not train on your prompts.
 
-Any OpenAI-compatible API works. The default is [Hack Club AI](https://ai.hackclub.com/), which is free for Hack Clubbers ([create an API key](https://ai.hackclub.com/keys)). If you're over 18, point `AI_BASE_URL` at a different provider.
-
-If you don't wish to use AI features, you can skip this section.
-
-| Variable      | Required? | Description                    | Default                            |
-| ------------- | --------- | ------------------------------ | ---------------------------------- |
-| `AI_API_KEY`  | Required  | API key for the provider       | _N/A_                              |
-| `AI_BASE_URL` | Optional  | Any OpenAI-compatible base URL | `https://ai.hackclub.com/proxy/v1` |
-
-The old `HACK_CLUB_AI_API_KEY` and `HACK_CLUB_AI_BASE_URL` names are still read as fallbacks.
-
-> [!NOTE]
-> Nephthys feeds Slack messages to LLMs, so to comply with the [Slack Scraping Policy](https://news.hackclub.com/news/scraping-use-policy/), you must use an API provider that does **not** use your prompts to train models.
-
-### Category tags (Jev)
-
-If you've created category tags, a decision model ([Jev](https://docs.typesafe.ai/)) automatically assigns each new ticket to one, using the tag descriptions. Nephthys calls it at `<AI_BASE_URL>/jev/systemone`, which Hack Club AI provides (Jev access is currently in closed beta on Hack Club AI, so ask for access). Providers without that endpoint will skip categorisation and log an error.
-
-### AI models
-
-You can configure which models are used for different AI tasks.
-
-<!-- prettier-ignore -->
-| Variable | Required? | Description | Default |
-| -------- | --------- | ----------- | ------- |
-| `AI_TITLE_MODEL` | Optional | Model for generating ticket titles | `anthropic/claude-haiku-5.5` |
-| `AI_CATEGORY_MODEL` | Optional | Jev model for categorising tickets | `jev-latest` |
-| `AI_HELP_MODEL` | Optional | Model for the "BETA ask ai" button | `anthropic/claude-haiku-5.5` |
-
-### Attached files
-
-When a question has images, PDFs or text files attached, they are sent to `AI_TITLE_MODEL` along with the message when it writes the ticket title, so that model must accept file input. All of them are sent: images up to 5 MB each, PDFs up to 10 MB each and text files, up to 20 MB in total per message. Other file types are ignored. Category tagging and FAQ matching only see the message text. Files are downloaded with `SLACK_USER_TOKEN`, which needs the `files:read` user scope. As with other AI features, the files are sent to your AI provider, so it must not train on your prompts.
-
-### Identity verification (IDV) and FAQ matching
-
-When picking an FAQ entry, the bot looks up the asker on Flaron (`FLARON_URL`, default `https://flaron.halceon.dev`). If they haven't been identity verified, the model is told that and nothing else: the Flaron data itself is never sent to it. If the lookup fails or the status is unclear, matching just proceeds without the hint.
-
-### Wait time estimate
-
-The welcome message in a new question's thread ends with a line like "typical wait right now: about 25 minutes". It's the average time to a first reply (from anyone but the poster) over the last 7 days, without the fastest and slowest 7%. Tickets still waiting count up to now, and tickets closed without a reply are ignored. Nothing is shown until there are at least 5 tickets in that window. Edit or empty the transcript's `wait_time_estimate` to change or remove it.
-
-### "BETA ask ai" button
-
-New tickets from users with more than `AI_HELP_MIN_TICKETS` past tickets get a **BETA ask ai** button. Clicking it makes the bot search public Slack messages, channel bookmarks, canvases and web pages, then reply in the thread with a cited answer (searching and reading bookmarks, canvases and files uses `SLACK_USER_TOKEN`, which needs the `search:read`, `bookmarks:read`, `files:read`, `channels:read` and `users:read` user scopes) and a "may be inaccurate" disclaimer. Helpers still follow up as normal.
-
-| Variable | Required? | Description | Default |
-| -------- | --------- | ----------- | ------- |
-| `AI_HELP_MIN_TICKETS` | Optional | Show the button to users with _more than_ this many past tickets. `-1` disables it | `4` |
-
-## Logging
-
-You can customise logging. I'd recommend setting `LOG_LEVEL` to `INFO` in production to aid in troubleshooting issues with e.g. tickets failing to resolve or be created.
-
-Log level definitions are roughly as follows:
-
-- `INFO` - Normal operations of the bot
-- `WARNING` - Things that may suggest an issue, but don't immediately cause any problems
-- `ERROR` - Something happened that shouldn't have; a function or event handler may have failed
-
-<!-- prettier-ignore -->
-| Variable | Required? | Description | Default |
-| -------- | --------- | ----------- | ------- |
-| `LOG_LEVEL` | Optional | Set the default log level | `WARNING` |
-| `LOG_LEVEL_STDERR` | Optional | Override the log level for console output | Value of LOG_LEVEL |
-
-## Ticket feedback
-
-Enabling this feature prompts the asker of a question to give feedback after their ticket is resolved. Feedback is stored in the database.
-
-This feature is recommended.
-
-<!-- prettier-ignore -->
-| Variable | Required? | Description | Default |
-| -------- | --------- | ----------- | ------- |
-| `ENABLE_FEEDBACK` | Required | Enable the feedback prompt | `false` |
-
-## HCA integration (for Nephthys Lobby and API keys)
-
-Configuring Hack Club Auth (HCA) integration allows Hack Clubbers to log into the Lobby and create API keys for privileged API access.
-
-If this is not configured, the Lobby will be unavailable (although API keys in the database will continue to work). It is recommended to configure HCA to provide a way for API users to access to privileged data (message contents).
-
-To set this up, you'll need to create a [new HCA Oauth app](https://auth.hackclub.com/developer/apps/new) (you must have developer mode enabled on HCA) with the `slack_id` scope. The redirect URI should be your Nephthys base URL + `/oauth/callback`.
-
-The `SESSION_SECRET` is a secret key used to sign session cookies. If someone gains access to it, they can impersonate any user. Generate one securely with a command like `openssl rand -base64 32`
-
-<!-- prettier-ignore -->
-| Variable | Required? | Description | Default |
-| -------- | --------- | ----------- | ------- |
-| `HCA_CLIENT_ID` | Required | Client ID from your HCA OAuth App | _N/A_ |
-| `HCA_CLIENT_SECRET` | Required | Client secret from your HCA OAuth App | _N/A_ |
-| `SESSION_SECRET` | Required | Secure, randomly-generated secret key for signing sessions | _N/A_ |
-| `HCA_BASE_URL` | Optional | The base URL for HCA | `https://auth.hackclub.com` |
-
-## OpenTelemetry log drain
-
-For observability nerds, logs can be optionally sent to an OpenTelemetry-compatible endpoint.
-
-If you don't want to configure this, or don't know what OpenTelemetry is, skip this section.
-
-<!-- prettier-ignore -->
-| Variable | Required? | Description | Default |
-| -------- | --------- | ----------- | ------- |
-| `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` | Required | Export logs to an OpenTelemetry endpoint | _Unset_ (feature disabled) |
-| `OTEL_EXPORTER_OTLP_LOGS_BASIC_AUTH` | Optional | If HTTP Basic Authentication is required for the OTLP endpoint, specify it here | _Unset_ |
-| `OTEL_SERVICE_NAME` | Optional | You can change the OTel service name if you want, but you don't have to | `nephthys` |
-| `LOG_LEVEL_OTEL` | Optional | Override the log level for OpenTelemetry output | Value of LOG_LEVEL |
-
-## Stale ticket auto-close
-
-Using this feature is **not recommended** for most help channels, as tickets being automatically close after X days is frustrating for question askers and hides the real number of unanswered questions.
-
-<!-- prettier-ignore -->
-| Variable | Required? | Description | Default |
-| -------- | --------- | ----------- | ------- |
-| `STALE_TICKET_DAYS` | Required | Enable stale ticket auto-close; tickets inactive for this many days will be automatically closed, but only if Jev (when AI is configured) agrees; leave unset to disable | _Unset_ (disabled) |
-
-## Other feature flags
-
-You may wish to disable the daily summary for every low-traffic support channels.
-
-<!-- prettier-ignore -->
-| Variable | Description | Default |
-| -------- | ----------- | ------- |
-| `DAILY_SUMMARY` | Set this to false to disable daily summary messages in the BTS channel | `true` |
-| `CREDIT_NON_HELPERS` | Set this to false to only credit helpers for resolved tickets (non-helpers are never credited) | `true` |
-| `DAILY_SUMMARY_MAX_TICKETS` | Maximum number of not-yet-closed tickets listed in the daily summary | `50` |
+Category tags, crediting, the stale check and FAQ matching use a decision model
+(Jev) at `<base URL>/jev/systemone`. Providers without that endpoint skip those
+features and log an error.

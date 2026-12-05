@@ -1,0 +1,43 @@
+{% extends "web/base.jinja" %}
+{% block title %}Status{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Status</h1></div>
+{% if undecryptable %}<div class="banner bad">These secrets could not be decrypted (was SECRET_KEY changed?) and must be entered again: {{ undecryptable | join(", ") }}</div>{% endif %}
+
+<section class="settings-section">
+  <h2>Slack</h2>
+  <p>Slack is <strong class="{{ 'good-text' if state.slack == 'connected' else 'bad-text' }}">{{ state.slack }}</strong>{% if state.team %} to {{ state.team }}{% endif %}{% if state.slack_error %}: {{ state.slack_error }}{% endif %}.</p>
+  {% if missing_scopes %}<div class="banner warn">The bot token is missing these permissions: {{ missing_scopes | join(", ") }}. <a href="/admin/s/slack">Update the Slack app's manifest</a> and reinstall it.</div>{% endif %}
+  {% if not user_token %}<p class="note">No user token is set: search, canvases and deleting other people's messages are unavailable.</p>{% endif %}
+  {% if channels %}
+  <ul class="check-list">
+    {% for c in channels %}<li class="{{ 'bad' if c.problem else 'good' }}">{{ c.label }}: {{ c.name or c.id }}{% if c.problem %} — {{ c.problem }}{% endif %}</li>{% endfor %}
+  </ul>{% endif %}
+  <div class="row">
+    <button type="button" class="button" data-post="/admin/status/reconnect" data-done="Connected." data-reload>Reconnect</button>
+    <button type="button" class="button {{ 'primary' if paused else '' }}" data-save='{{ {"bot.paused": not paused} | tojson_safe | forceescape }}' data-done="{{ 'The bot is running again.' if paused else 'The bot is paused.' }}" data-reload>{{ "Resume the bot" if paused else "Pause the bot" }}</button>
+  </div>
+</section>
+
+<section class="settings-section">
+  <h2>Scheduled jobs</h2>
+  {% if jobs %}<ul class="check-list">{% for j in jobs %}<li>{{ j.id | replace("_", " ") }}: next run {% if j.next_run %}<time datetime="{{ j.next_run.isoformat() }}">{{ j.next_run.strftime("%d %b %H:%M %Z") }}</time>{% else %}not scheduled{% endif %}</li>{% endfor %}</ul>
+  {% else %}<p class="empty-note">Nothing is scheduled.</p>{% endif %}
+</section>
+
+{% if unused_env %}
+<section class="settings-section">
+  <h2>Environment variables you can delete</h2>
+  <p>These are still set on the deployment but are no longer read. Their values now live in these settings.</p>
+  <p>{% for name in unused_env %}<code>{{ name }}</code> {% endfor %}</p>
+</section>
+{% endif %}
+
+<section class="settings-section">
+  <h2>Recent log</h2>
+  <div class="row"><a class="button small" href="?{{ '' if only_problems else 'level=problems' }}">{{ "Show everything" if only_problems else "Only warnings and errors" }}</a>{% if version %}<span class="muted">version {{ version }}</span>{% endif %}</div>
+  {% if logs %}
+  <div class="log">{% for r in logs %}<div class="log-line level-{{ r.level | lower }}"><span class="log-meta" data-epoch="{{ r.time }}">{{ r.level }} {{ r.name }}</span> {{ r.message }}</div>{% endfor %}</div>
+  {% else %}<p class="empty-note">Nothing logged since the last restart.</p>{% endif %}
+</section>
+{% endblock %}

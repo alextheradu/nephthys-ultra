@@ -1,0 +1,26 @@
+{% extends "web/base.jinja" %}
+{% block title %}Overview{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Overview</h1></div>
+{% for title, detail, href in attention %}
+<a class="banner warn link-banner" href="{{ href }}"><strong>{{ title }}</strong> {{ detail }}</a>
+{% endfor %}
+<div class="tiles">
+  <div class="tile"><span class="tile-value {{ 'good-text' if slack_state.slack == 'connected' else 'bad-text' }}">{{ slack_state.slack }}</span><span class="tile-label">Slack{% if slack_state.team %} · {{ slack_state.team }}{% endif %}</span></div>
+  <div class="tile"><span class="tile-value">{{ open_tickets }}</span><span class="tile-label">open tickets</span></div>
+  <div class="tile"><span class="tile-value">{{ total_tickets }}</span><span class="tile-label">tickets in total</span></div>
+  <div class="tile"><span class="tile-value">{{ helpers }}</span><span class="tile-label">helpers</span></div>
+  <div class="tile"><span class="tile-value">{{ macros }}</span><span class="tile-label">macros</span></div>
+</div>
+<section class="settings-section">
+  <h2>Recent changes</h2>
+  {% if recent %}
+  <ul class="change-list">
+    {% for c in recent %}
+    <li><strong>{{ c.label }}</strong> <span class="muted">{{ c.section }} · {{ c.who }} · <time datetime="{{ c.when.isoformat() }}">{{ c.when.strftime("%d %b %H:%M") }}</time></span></li>
+    {% endfor %}
+  </ul>
+  <p><a href="/admin/history">All changes</a></p>
+  {% else %}<p class="empty-note">No changes yet. Start with <a href="/admin/s/messages">the messages</a>.</p>{% endif %}
+</section>
+{% endblock %}

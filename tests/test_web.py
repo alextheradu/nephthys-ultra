@@ -1,0 +1,1840 @@
+# End-to-end tests of the web UI against a real database, with Slack faked.
+#
+# They run in order within this file: setup first, then the pages it unlocks.
+import io
+import json
+import re
+import time
+from urllib.parse import parse_qs
+from urllib.parse import urlparse
+
+import pytest
+from slack_sdk.signature import SignatureVerifier
+from starlette.testclient import TestClient
+
+from nephthys.config.registry import REGISTRY
+from nephthys.config.store import settings
+
+pytestmark = pytest.mark.db
+
+TABLES = (
+    '"Setting", "ConfigChange", "PassthroughLog", "Macro", "Feedback", "BotMessage", '
+    '"tags_on_tickets", "user_tag_subscriptions", "Ticket", "Tag", "CategoryTag", "api_key", "User"'
+)
+
+
+@pytest.fixture(scope="module")
+def app_client():
+    """One running app for the whole module, starting from an empty database."""
+    import asyncio
+
+    import asyncpg
+
+    async def wipe():
+        import os
+
+        conn = await asyncpg.connect(os.environ["DATABASE_URL"])
+        await conn.execute(f"TRUNCATE {TABLES} RESTART IDENTITY CASCADE")
+        await conn.close()
+
+    asyncio.run(wipe())
+    from nephthys.utils.starlette import app
+
+    with TestClient(
+        app, base_url="https://testserver", follow_redirects=False
+    ) as client:
+        yield client
+
+
+@pytest.fixture()
+def client(app_client, slack):
+    """The shared app with a fresh, signed-out browser."""
+    app_client.cookies.clear()
+    return app_client
+
+
+def csrf_of(response) -> str:
+    match = re.search(r'name="csrf" content="([^"]+)"', response.text)
+    assert match, "page has no CSRF token"
+    return match.group(1)
+
+
+def run(client, coroutine_function, *args):
+    """Run database code on the app's own event loop."""
+    return client.portal.call(coroutine_function, *args)
+
+
+def sign_in(
+    client, slack, slack_id: str, expect: int = 303, keep_session: bool = False
+):
+    """Go through Sign in with Slack as the given person."""
+    if not keep_session:
+        client.get("/logout")
+    slack.signin_user = slack_id
+    start = client.get("/login?go=1&next=/admin")
+    assert start.status_code == 303, start.text
+    state = parse_qs(urlparse(start.headers["location"]).query)["state"][0]
+    done = client.get(f"/oauth/callback?code=good-code&state={state}")
+    assert done.status_code == expect, done.text
+    return done
+
+
+def api(client, path: str, body: dict, token: str | None = None):
+    if token is None:
+        token = csrf_of(client.get("/admin/history"))
+    return client.post(
+        path, json=body, headers={"X-CSRF-Token": token, "Accept": "application/json"}
+    )
+
+
+async def make_user(slack_id: str, helper: bool = False, admin: bool = False):
+    from nephthys.database.tables import User
+
+    user = await User.objects().get_or_create(User.slack_id == slack_id)
+    await User.update(
+        {User.helper: helper, User.admin: admin, User.username: slack_id.lower()}
+    ).where(User.id == user.id)
+
+
+# ---------------------------------------------------------------------------
+# Before setup
+# ---------------------------------------------------------------------------
+def test_fresh_instance_is_healthy_and_sends_everyone_to_setup(client):
+    assert client.get("/health").json()["healthy"] is True
+    assert client.get("/").headers["location"] == "/setup"
+    assert client.get("/admin").headers["location"] == "/setup"
+    assert client.get("/admin/s/messages").headers["location"] == "/setup"
+    # the wizard's later steps need the password first
+    for path in ("/setup/slack", "/setup/channels", "/setup/finish", "/setup/repair"):
+        assert client.get(path).headers["location"] == "/setup", path
+
+
+def test_slack_requests_are_refused_until_set_up(client):
+    assert (
+        client.post(
+            "/slack/events", content=b"{}", headers={"content-type": "application/json"}
+        ).status_code
+        == 503
+    )
+
+
+def test_setup_password_is_required_and_checked(client):
+    page = client.get("/setup")
+    token = csrf_of(page)
+    wrong = client.post("/setup", data={"_csrf": token, "password": "guess"})
+    assert wrong.status_code == 403 and "not the setup password" in wrong.text
+    no_csrf = client.post("/setup", data={"password": "test-setup-password"})
+    assert no_csrf.status_code == 403
+    right = client.post(
+        "/setup", data={"_csrf": token, "password": "test-setup-password"}
+    )
+    assert right.status_code == 303 and right.headers["location"] == "/setup/slack"
+
+
+def unlock(client) -> str:
+    token = csrf_of(client.get("/setup"))
+    client.post("/setup", data={"_csrf": token, "password": "test-setup-password"})
+    return token
+
+
+def test_wizard_slack_step_shows_manifest_for_this_address(client):
+    unlock(client)
+    page = client.get("/setup/slack")
+    assert page.status_code == 200
+    assert "https://testserver/slack/events" in page.text
+    assert "https://testserver/oauth/callback" in page.text
+
+
+def test_wizard_rejects_a_bad_bot_token(client, slack):
+    token = unlock(client)
+    bad = client.post(
+        "/setup/slack",
+        data={
+            "_csrf": token,
+            "action": "manual",
+            "app_title": "Test Bot",
+            "slack.bot_token": "xoxb-wrong",
+            "slack.signing_secret": "s",
+        },
+    )
+    assert bad.status_code == 400 and "did not accept the bot token" in bad.text
+    missing = client.post(
+        "/setup/slack",
+        data={"_csrf": token, "action": "manual", "slack.bot_token": "xoxb-good"},
+    )
+    assert missing.status_code == 400
+    assert settings.get("slack.bot_token") == ""
+
+
+def test_wizard_can_create_the_slack_app_and_install_it(client, slack):
+    token = unlock(client)
+    created = client.post(
+        "/setup/slack",
+        data={
+            "_csrf": token,
+            "action": "create",
+            "app_title": "Test Bot",
+            "config_token": "xoxe.xoxp-1",
+        },
+    )
+    assert created.status_code == 303
+    target = urlparse(created.headers["location"])
+    assert target.netloc == "slack.com" and target.path == "/oauth/v2/authorize"
+    query = parse_qs(target.query)
+    assert query["client_id"] == ["111.222"]
+    assert query["redirect_uri"] == ["https://testserver/setup/slack/callback"]
+    sent_manifest = json.loads(slack.called("apps.manifest.create")[0]["manifest"])
+    assert sent_manifest["display_information"]["name"] == "Test Bot"
+
+    forged = client.get("/setup/slack/callback?code=install-code&state=forged")
+    assert forged.status_code == 400
+    assert settings.get("slack.bot_token") == ""
+
+    created = client.post("/setup/slack", data={"_csrf": token, "action": "install"})
+    state = parse_qs(urlparse(created.headers["location"]).query)["state"][0]
+    done = client.get(f"/setup/slack/callback?code=install-code&state={state}")
+    assert done.status_code == 303 and done.headers["location"] == "/setup/channels"
+    assert settings.get("slack.bot_token") == "xoxb-good"
+    assert settings.get("slack.user_token") == "xoxp-installer"
+    assert settings.get("slack.signing_secret") == "created-signing"
+    assert settings.get("slack.client_secret") == "created-secret"
+
+
+def test_wizard_checks_channels_and_joins_public_ones(client, slack):
+    token = unlock(client)
+    bad = client.post(
+        "/setup/channels",
+        data={
+            "_csrf": token,
+            "channels.help": "C0PRIVATE1",
+            "channels.tickets": "C0MISSING1",
+            "channels.team": "general",
+            "people.maintainer": "sam",
+        },
+    )
+    assert bad.status_code == 400
+    assert "not in this private channel" in bad.text
+    assert "cannot see this channel" in bad.text
+    assert "does not look like a channel ID" in bad.text
+    assert "does not look like a Slack member ID" in bad.text
+    assert settings.get("channels.help") == ""
+
+    good = client.post(
+        "/setup/channels",
+        data={
+            "_csrf": token,
+            "channels.help": "https://test.slack.com/archives/C0PUBLIC01",
+            "channels.tickets": "C0TICKETS1",
+            "channels.team": "C0TEAM0001",
+            "channels.heartbeat": "",
+            "people.maintainer": "",
+        },
+    )
+    assert good.status_code == 303 and good.headers["location"] == "/setup/finish"
+    assert settings.get("channels.help") == "C0PUBLIC01"
+    assert slack.called("conversations.join") == [{"channel": "C0PUBLIC01"}]
+
+
+def test_signing_in_before_the_wizard_is_done_does_not_finish_setup(client, slack):
+    unlock(client)
+    from nephthys.web import setup
+
+    async def clear_channel():
+        await settings.reset(["channels.team"])
+
+    async def restore_channel():
+        await settings.set_many({"channels.team": "C0TEAM0001"})
+
+    run(client, clear_channel)
+    assert setup.wizard_step() == "/setup/channels"
+    try:
+        # they are let in as an ordinary member, but setup must not complete
+        done = sign_in(client, slack, "U0SETUP", keep_session=True)
+        assert done.headers["location"] == "/lobby"
+        assert settings.get("setup.complete") is False
+    finally:
+        run(client, restore_channel)
+
+
+def test_signing_in_from_another_workspace_is_refused(client, slack):
+    unlock(client)
+    slack.signin_team = "T0ELSEWHERE"
+    refused = sign_in(client, slack, "U0SETUP", expect=403, keep_session=True)
+    assert "different workspace" in refused.text
+    assert settings.get("setup.complete") is False
+
+
+def test_finishing_setup_makes_the_first_admin_and_starts_the_bot(client, slack):
+    unlock(client)
+    page = client.get("/setup/finish")
+    assert page.status_code == 200 and "Sign in with Slack and finish" in page.text
+    done = sign_in(client, slack, "U0SETUP", keep_session=True)
+    assert done.headers["location"] == "/admin"
+    assert settings.get("setup.complete") is True
+    assert settings.get("system.setup_user") == "U0SETUP"
+    assert settings.get("people.maintainer") == "U0SETUP"
+    overview = client.get("/admin")
+    assert overview.status_code == 200 and "Overview" in overview.text
+
+    # the bot connects in the background once setup is complete
+    from nephthys import runtime
+
+    for _ in range(50):
+        if runtime.state["slack"] == "connected" and runtime.jobs():
+            break
+        time.sleep(0.1)
+    assert runtime.state["slack"] == "connected"
+    assert settings.get("slack.workspace_url") == "https://test.slack.com"
+    assert {j["id"] for j in runtime.jobs()} >= {"daily_summary", "helper_sync"}
+    assert client.get("/setup/slack").headers["location"] in ("/setup", "/setup/repair")
+
+
+# ---------------------------------------------------------------------------
+# Roles
+# ---------------------------------------------------------------------------
+def test_team_channel_members_become_helpers_and_channel_creator_admin(client, slack):
+    async def roles():
+        from nephthys.database.tables import User
+
+        from nephthys.database.rows import named
+
+        return {
+            u["slack_id"]: (u["helper"], u["admin"], u["admin_source"])
+            for u in named(User, await User.select())
+        }
+
+    found = run(client, roles)
+    assert found["U0HELPER"][:2] == (True, False)
+    assert found["U0CREATOR"][1:] == (True, "channel creator")
+    assert found["U0SETUP"][1:] == (True, "setup")
+    assert "U0BOT" not in found or found["U0BOT"][0] is False
+
+
+def test_signed_out_people_are_sent_to_sign_in(client):
+    response = client.get("/admin/s/messages")
+    assert response.status_code == 303 and response.headers["location"].startswith(
+        "/login?next="
+    )
+    assert (
+        api(client, "/admin/save", {"values": {"stale.days": 3}}, token="x").status_code
+        == 401
+    )
+
+
+def test_people_outside_the_team_only_get_the_lobby(client, slack):
+    done = sign_in(client, slack, "U0OUTSIDER")
+    assert done.headers["location"] == "/lobby"
+    assert client.get("/admin").status_code == 403
+    assert client.get("/admin/s/slack").status_code == 403
+    assert client.get("/lobby/api_keys").status_code == 200
+    token = csrf_of(client.get("/lobby/api_keys"))
+    assert (
+        api(
+            client,
+            "/admin/save",
+            {"values": {"msg.ticket_create": "hacked"}},
+            token=token,
+        ).status_code
+        == 403
+    )
+
+
+def test_helper_sees_helper_pages_only(client, slack):
+    sign_in(client, slack, "U0HELPER")
+    for path in (
+        "/admin",
+        "/admin/s/messages",
+        "/admin/macros",
+        "/admin/tags",
+        "/admin/history",
+    ):
+        assert client.get(path).status_code == 200, path
+    for path in (
+        "/admin/s/slack",
+        "/admin/s/features",
+        "/admin/s/ai",
+        "/admin/s/channels",
+        "/admin/s/passthrough",
+        "/admin/users",
+        "/admin/export",
+        "/admin/import",
+        "/admin/status",
+    ):
+        assert client.get(path).status_code == 403, path
+    nav = client.get("/admin").text
+    assert "/admin/s/slack" not in nav and "/admin/users" not in nav
+
+
+def test_helper_can_edit_messages_but_not_admin_settings(client, slack):
+    sign_in(client, slack, "U0HELPER")
+    saved = api(
+        client,
+        "/admin/save",
+        {"values": {"msg.ticket_create": "hello {user}, see <#{help_channel}>"}},
+    )
+    assert saved.json() == {"ok": True, "changed": ["msg.ticket_create"]}
+    for values in (
+        {"feature.feedback": True},
+        {"slack.bot_token": "xoxb-other"},
+        {"setup.complete": False},
+        {"system.base_url": "https://evil.example"},
+        {"no.such.key": 1},
+    ):
+        refused = api(client, "/admin/save", {"values": values})
+        assert refused.status_code == 403, values
+    mixed = api(
+        client,
+        "/admin/save",
+        {"values": {"msg.ticket_create": "x", "bot.paused": True}},
+    )
+    assert mixed.status_code == 403 and settings.get("msg.ticket_create").startswith(
+        "hello"
+    )
+    assert api(client, "/admin/reset", {"keys": ["slack.bot_token"]}).status_code == 403
+    assert (
+        api(
+            client, "/admin/users/role", {"slack_id": "U0HELPER", "admin": True}
+        ).status_code
+        == 403
+    )
+    assert settings.get("slack.bot_token") == "xoxb-good"
+
+
+def test_state_changes_need_the_csrf_token(client, slack):
+    sign_in(client, slack, "U0SETUP")
+    assert (
+        client.post("/admin/save", json={"values": {"stale.days": 3}}).status_code
+        == 403
+    )
+    assert (
+        api(
+            client, "/admin/save", {"values": {"stale.days": 3}}, token="wrong"
+        ).status_code
+        == 403
+    )
+    assert settings.get("stale.days") == 7
+
+
+# ---------------------------------------------------------------------------
+# Admin pages
+# ---------------------------------------------------------------------------
+def admin(client, slack):
+    sign_in(client, slack, "U0SETUP")
+
+
+def test_every_page_renders_for_an_admin(client, slack):
+    admin(client, slack)
+    from nephthys.web.core import NAV
+
+    for path, _label, _role in NAV:
+        response = client.get(path)
+        assert response.status_code == 200, f"{path}: {response.text[:300]}"
+        assert "Traceback" not in response.text
+    assert client.get("/admin/s/nope").status_code == 404
+    assert client.get("/lobby").status_code == 200
+
+
+def test_every_visible_setting_is_on_some_page(client, slack):
+    admin(client, slack)
+    from nephthys.config.registry import SECTIONS
+    from nephthys.web.core import NAV
+
+    html = "".join(client.get(path).text for path, *_ in NAV)
+    for key, defn in REGISTRY.items():
+        if not SECTIONS[defn.section].hidden:
+            assert f'data-key="{key}"' in html, key
+
+
+def test_secrets_never_appear_in_any_page(client, slack):
+    admin(client, slack)
+    from nephthys.web.core import NAV
+
+    api(client, "/admin/save", {"values": {"ai.api_key": "sk-super-secret-value-123"}})
+    for path, *_ in NAV:
+        text = client.get(path).text
+        for secret in (
+            "xoxb-good",
+            "xoxp-installer",
+            "created-signing",
+            "created-secret",
+            "sk-super-secret-value-123",
+            "test-setup-password",
+        ):
+            assert secret not in text, f"{secret} leaked on {path}"
+    assert "ends in -123" in client.get("/admin/s/ai").text
+
+
+def test_saving_validates_and_reports_per_field(client, slack):
+    admin(client, slack)
+    bad = api(
+        client,
+        "/admin/save",
+        {
+            "values": {
+                "stale.days": "0",
+                "summary.timezone": "Mars/Olympus",
+                "feature.feedback": True,
+            }
+        },
+    )
+    body = bad.json()
+    assert bad.status_code == 400 and set(body["errors"]) == {
+        "stale.days",
+        "summary.timezone",
+    }
+    assert (
+        settings.get("feature.feedback") is False
+    )  # nothing saved when anything is wrong
+    bad_message = api(
+        client, "/admin/save", {"values": {"msg.ticket_resolve": "closed by {nobody}"}}
+    )
+    assert "Unknown placeholder" in bad_message.json()["errors"]["msg.ticket_resolve"]
+    bad_json = api(
+        client, "/admin/save", {"values": {"slack.extra_manifest": "{not json"}}
+    )
+    assert "Not valid JSON" in bad_json.json()["errors"]["slack.extra_manifest"]
+    assert api(client, "/admin/save", {"values": {}}).status_code == 400
+    assert (
+        client.post(
+            "/admin/save",
+            content=b"\xff not json",
+            headers={
+                "X-CSRF-Token": csrf_of(client.get("/admin")),
+                "content-type": "application/json",
+            },
+        ).status_code
+        == 400
+    )
+
+
+def test_empty_secret_box_keeps_the_secret_and_remove_clears_it(client, slack):
+    admin(client, slack)
+    api(client, "/admin/save", {"values": {"ai.api_key": "", "stale.days": 8}})
+    assert (
+        settings.get("ai.api_key") == "sk-super-secret-value-123"
+        and settings.get("stale.days") == 8
+    )
+    api(client, "/admin/save", {"values": {}, "clear": ["ai.api_key"]})
+    assert settings.get("ai.api_key") == ""
+    assert (
+        api(client, "/admin/save", {"values": {}, "clear": ["stale.days"]}).status_code
+        == 403
+    )
+
+
+def test_changes_apply_live_reschedule_jobs_and_survive_reload(client, slack):
+    admin(client, slack)
+    from nephthys import runtime
+    from nephthys.utils.env import env
+
+    api(
+        client,
+        "/admin/save",
+        {
+            "values": {
+                "feature.daily_summary": False,
+                "feature.stale_autoclose": True,
+                "stale.days": 3,
+                "msg.ticket_resolve": "done by <@{user_id}> in <#{help_channel}>",
+            }
+        },
+    )
+    ids = {j["id"] for j in runtime.jobs()}
+    assert "daily_summary" not in ids and "close_stale" in ids
+    assert env.stale_ticket_days == 3
+    assert (
+        env.transcript.ticket_resolve.format(user_id="U1")
+        == "done by <@U1> in <#C0PUBLIC01>"
+    )
+
+    async def reload():
+        from nephthys.config.store import DatabaseBackend
+        from nephthys.config.store import SettingsStore
+
+        fresh = SettingsStore()
+        await fresh.load(DatabaseBackend())
+        return (
+            fresh.get("stale.days"),
+            fresh.get("slack.bot_token"),
+            fresh.get("msg.ticket_resolve"),
+        )
+
+    assert run(client, reload) == (
+        3,
+        "xoxb-good",
+        "done by <@{user_id}> in <#{help_channel}>",
+    )
+    api(
+        client,
+        "/admin/save",
+        {"values": {"feature.daily_summary": True, "feature.stale_autoclose": False}},
+    )
+
+
+def test_a_bad_bot_token_does_not_take_the_ui_down(client, slack):
+    admin(client, slack)
+    from nephthys import runtime
+
+    api(client, "/admin/save", {"values": {"slack.bot_token": "xoxb-revoked"}})
+    for _ in range(50):
+        if runtime.state["slack"] == "error":
+            break
+        time.sleep(0.1)
+    assert runtime.state["slack"] == "error"
+    assert client.get("/admin").status_code == 200
+    assert client.get("/health").status_code == 200
+    assert "not connected" in client.get("/admin").text
+    api(client, "/admin/save", {"values": {"slack.bot_token": "xoxb-good"}})
+    assert api(client, "/admin/status/reconnect", {}).json()["ok"] is True
+    assert runtime.state["slack"] == "connected"
+
+
+def test_reset_puts_back_the_default(client, slack):
+    admin(client, slack)
+    api(client, "/admin/save", {"values": {"msg.reopen_button": "Open again"}})
+    reset = api(client, "/admin/reset", {"keys": ["msg.reopen_button"]})
+    assert (
+        reset.json()["values"]["msg.reopen_button"]
+        == REGISTRY["msg.reopen_button"].default
+    )
+    assert settings.is_default("msg.reopen_button")
+
+
+def test_history_records_who_and_rolls_back(client, slack):
+    admin(client, slack)
+    api(client, "/admin/save", {"values": {"msg.feedback_button": "Rate this"}})
+    page = client.get("/admin/history")
+    assert "Rate this" in page.text and "u0setup" in page.text
+    assert "xoxb-good" not in page.text and "xoxb-revoked" not in page.text
+    assert "(secret set)" in page.text
+    found = re.search(r'data-rollback="(\d+)"', page.text)
+    assert found
+    change_id = int(found.group(1))
+    assert (
+        api(client, "/admin/history/rollback", {"id": change_id}).json()["ok"] is True
+    )
+    assert settings.get("msg.feedback_button") == "Give feedback"
+    assert api(client, "/admin/history/rollback", {"id": 999999}).status_code == 404
+    assert client.get("/admin/history?q=feedback_button&page=abc").status_code == 200
+
+
+def test_test_message_goes_to_the_person_as_a_dm(client, slack):
+    admin(client, slack)
+    sent = api(
+        client,
+        "/admin/test-message",
+        {"text": "hi {user}, wait {wait} in <#{help_channel}> {"},
+    )
+    assert sent.json()["ok"] is True
+    message = slack.messages[-1]
+    assert message["channel"] == "U0SETUP"
+    assert message["text"] == "hi u0setup, wait 25 minutes in <#C0PUBLIC01> {"
+    assert api(client, "/admin/test-message", {"text": "  "}).status_code == 400
+
+
+def test_pickers_resolve_names(client, slack):
+    admin(client, slack)
+    assert client.get("/admin/api/lookup?type=channel&id=C0HELP0001").json() == {
+        "ok": True,
+        "name": "#help",
+    }
+    assert (
+        client.get("/admin/api/lookup?type=channel&id=C0NOPE00001").status_code == 404
+    )
+    assert client.get("/admin/api/lookup?type=channel&id=<script>").status_code == 400
+    names = [
+        i["name"] for i in client.get("/admin/api/suggest?type=channel").json()["items"]
+    ]
+    assert "#help" in names and "#secret" not in names
+    assert client.get("/admin/api/suggest?type=user").json()["ok"] is True
+
+
+# ---------------------------------------------------------------------------
+# Macros, tags, users
+# ---------------------------------------------------------------------------
+def test_default_macros_exist_and_no_program_specific_ones(client, slack):
+    admin(client, slack)
+    page = client.get("/admin/macros").text
+    assert "?faq" in page and "?hii" in page
+    for gone in ("shipwrights", "hackatime", "fraud", "identity"):
+        assert f"?{gone}" not in page
+
+
+def test_macro_create_edit_clash_reorder_delete(client, slack):
+    sign_in(client, slack, "U0HELPER")
+    created = api(
+        client,
+        "/admin/macros/save",
+        {
+            "name": "?Ship",
+            "aliases": "shipping, sh",
+            "message": "ask in <#{help_channel}> (user)",
+            "resolve_ticket": True,
+            "enabled": True,
+        },
+    )
+    assert created.status_code == 200, created.text
+    macro_id = created.json()["id"]
+    for body, field in (
+        ({"name": "ship", "message": "dup"}, "name"),
+        ({"name": "other", "aliases": "sh", "message": "dup"}, "name"),
+        ({"name": "resolve", "message": "clashes with built-in"}, "name"),
+        ({"name": "close", "message": "clashes with built-in alias"}, "name"),
+        ({"name": "bad name!", "message": "x"}, "name"),
+        ({"name": "empty", "message": "   "}, "message"),
+        ({"name": "long", "message": "x" * 3001}, "message"),
+    ):
+        refused = api(client, "/admin/macros/save", body)
+        assert refused.status_code == 400 and field in refused.json()["errors"], body
+    edited = api(
+        client,
+        "/admin/macros/save",
+        {
+            "id": macro_id,
+            "name": "ship",
+            "aliases": "sh",
+            "message": "new text",
+            "enabled": False,
+        },
+    )
+    assert edited.status_code == 200
+
+    async def rows():
+        from nephthys.database.tables import Macro
+
+        from nephthys.database.rows import named
+
+        return {m["name"]: m for m in named(Macro, await Macro.select())}
+
+    found = run(client, rows)
+    assert (
+        found["ship"]["message"] == "new text"
+        and found["ship"]["enabled"] is False
+        and found["ship"]["aliases"] == "sh"
+    )
+    order = [found["ship"]["id"], found["hii"]["id"], found["faq"]["id"]]
+    assert (
+        api(client, "/admin/macros/reorder", {"order": order + ["junk", 10**9]}).json()[
+            "ok"
+        ]
+        is True
+    )
+    assert [
+        m["name"]
+        for m in sorted(run(client, rows).values(), key=lambda m: m["sort_order"])
+    ] == ["ship", "hii", "faq"]
+    assert api(client, "/admin/macros/delete", {"id": macro_id}).json()["ok"] is True
+    assert api(client, "/admin/macros/delete", {"id": macro_id}).status_code == 404
+    assert (
+        api(
+            client,
+            "/admin/macros/save",
+            {"id": macro_id, "name": "ship", "message": "x"},
+        ).status_code
+        == 404
+    )
+
+
+def test_macros_run_with_aliases_and_respect_switches(client, slack):
+    admin(client, slack)
+    api(
+        client,
+        "/admin/macros/save",
+        {
+            "name": "docs",
+            "aliases": "doc",
+            "message": "read {faq_link} (user)",
+            "enabled": True,
+        },
+    )
+    api(
+        client,
+        "/admin/save",
+        {
+            "values": {
+                "msg.faq_link": "https://faq.example",
+                "macro.thread.enabled": False,
+                "macro.resolve.aliases": "done fixed",
+            }
+        },
+    )
+
+    async def lookups():
+        from nephthys.macros import builtin_enabled
+        from nephthys.macros import builtin_names
+        from nephthys.macros import find_db_macro
+        from nephthys.macros import macros
+
+        by_name = {m.name: m for m in macros}
+        doc = await find_db_macro("DOC")
+        return (
+            doc.name if doc else None,
+            await find_db_macro("nothing"),
+            builtin_enabled(by_name["thread"]),
+            builtin_names(by_name["resolve"]),
+        )
+
+    name, missing, thread_on, resolve_names = run(client, lookups)
+    assert name == "docs" and missing is None and thread_on is False
+    assert resolve_names == {"resolve", "close", "done", "fixed"}
+
+
+def test_tags_follow_the_tag_editors_setting(client, slack):
+    admin(client, slack)
+    api(client, "/admin/save", {"values": {"permissions.tag_editors": "admins"}})
+    sign_in(client, slack, "U0HELPER")
+    assert (
+        api(
+            client, "/admin/tags/save", {"kind": "team", "name": "Fulfilment"}
+        ).status_code
+        == 403
+    )
+    admin(client, slack)
+    api(client, "/admin/save", {"values": {"permissions.tag_editors": "helpers"}})
+    sign_in(client, slack, "U0HELPER")
+    team = api(client, "/admin/tags/save", {"kind": "team", "name": "Fulfilment"})
+    assert team.status_code == 200
+    assert (
+        "name"
+        in api(
+            client, "/admin/tags/save", {"kind": "team", "name": "Fulfilment"}
+        ).json()["errors"]
+    )
+    assert (
+        "name"
+        in api(client, "/admin/tags/save", {"kind": "team", "name": ""}).json()[
+            "errors"
+        ]
+    )
+    category = api(
+        client,
+        "/admin/tags/save",
+        {
+            "kind": "category",
+            "name": "Shipping",
+            "slug": "shipping",
+            "description": "Parcels",
+        },
+    )
+    assert category.status_code == 200
+    assert (
+        "slug"
+        in api(
+            client,
+            "/admin/tags/save",
+            {"kind": "category", "name": "Other", "slug": "Not A Slug"},
+        ).json()["errors"]
+    )
+    assert (
+        "slug"
+        in api(
+            client,
+            "/admin/tags/save",
+            {"kind": "category", "name": "Other", "slug": "shipping"},
+        ).json()["errors"]
+    )
+    renamed = api(
+        client,
+        "/admin/tags/save",
+        {
+            "kind": "category",
+            "id": category.json()["id"],
+            "name": "Shipping!",
+            "slug": "shipping",
+            "description": "",
+        },
+    )
+    assert renamed.status_code == 200
+    page = client.get("/admin/tags").text
+    assert "Fulfilment" in page and "Shipping!" in page
+    assert (
+        api(
+            client, "/admin/tags/delete", {"kind": "team", "id": team.json()["id"]}
+        ).json()["ok"]
+        is True
+    )
+    assert (
+        api(client, "/admin/tags/delete", {"kind": "team", "id": "x"}).status_code
+        == 404
+    )
+
+
+def test_promoting_and_demoting_admins(client, slack):
+    admin(client, slack)
+    assert (
+        api(
+            client, "/admin/users/role", {"slack_id": "U0HELPER", "admin": True}
+        ).json()["ok"]
+        is True
+    )
+    assert (
+        api(
+            client, "/admin/users/role", {"slack_id": "U0NOBODY", "admin": True}
+        ).status_code
+        == 400
+    )
+    assert (
+        api(
+            client, "/admin/users/role", {"slack_id": "'; drop", "admin": True}
+        ).status_code
+        == 400
+    )
+    automatic = api(
+        client, "/admin/users/role", {"slack_id": "U0CREATOR", "admin": False}
+    )
+    assert (
+        automatic.status_code == 400 and "channel creator" in automatic.json()["error"]
+    )
+    assert (
+        api(
+            client, "/admin/users/role", {"slack_id": "U0HELPER", "admin": False}
+        ).json()["ok"]
+        is True
+    )
+    page = client.get("/admin/users").text
+    assert "u0helper" in page and "channel creator" in page
+    assert api(client, "/admin/users/sync", {}).json()["ok"] is True
+
+
+def test_the_last_admin_cannot_be_removed(client, slack):
+    admin(client, slack)
+
+    async def only_setup_admin():
+        from nephthys.database.tables import User
+
+        await User.update({User.admin: False, User.admin_source: None}).where(
+            User.slack_id != "U0SETUP"
+        )
+
+    run(client, only_setup_admin)
+    refused = api(client, "/admin/users/role", {"slack_id": "U0SETUP", "admin": False})
+    assert refused.status_code == 400 and "last admin" in refused.json()["error"]
+    api(client, "/admin/users/sync", {})
+
+
+def test_leaving_the_team_channel_removes_access(client, slack):
+    sign_in(client, slack, "U0HELPER")
+    assert client.get("/admin").status_code == 200
+    slack.team_members = ["U0ADMIN", "U0BOT"]
+
+    async def sync():
+        from nephthys.tasks.update_helpers import update_helpers
+
+        await update_helpers()
+
+    run(client, sync)
+    assert client.get("/admin").status_code == 403
+    slack.team_members = ["U0HELPER", "U0ADMIN", "U0BOT"]
+    run(client, sync)
+    assert client.get("/admin").status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# Export and import
+# ---------------------------------------------------------------------------
+def export(client, groups: list[str], passphrase: str = ""):
+    token = csrf_of(client.get("/admin/export"))
+    data = {
+        "_csrf": token,
+        "passphrase": passphrase,
+        **{f"group_{g}": "1" for g in groups},
+    }
+    return client.post("/admin/export", data=data)
+
+
+def upload(client, content: bytes, passphrase: str = ""):
+    token = csrf_of(client.get("/admin/import"))
+    return token, client.post(
+        "/admin/import",
+        data={"_csrf": token, "action": "upload", "passphrase": passphrase},
+        files={"file": ("export.json", io.BytesIO(content), "application/json")},
+    )
+
+
+def test_export_contains_what_was_ticked_and_never_plain_secrets(client, slack):
+    admin(client, slack)
+    api(
+        client,
+        "/admin/save",
+        {
+            "values": {
+                "msg.ticket_create": "exported welcome",
+                "ai.api_key": "sk-export-me-123456",
+            }
+        },
+    )
+    assert export(client, []).status_code == 400
+    assert export(client, ["credentials"], "short").status_code == 400
+    response = export(
+        client,
+        ["messages", "macros", "category_tags", "ai", "channels", "credentials"],
+        "a good passphrase",
+    )
+    assert (
+        response.status_code == 200
+        and "attachment" in response.headers["content-disposition"]
+    )
+    data = response.json()
+    assert data["nephthys_export"] == 1
+    assert (
+        data["groups"]["messages"]["settings"]["msg.ticket_create"]
+        == "exported welcome"
+    )
+    assert {m["name"] for m in data["groups"]["macros"]["macros"]} >= {
+        "faq",
+        "hii",
+        "docs",
+    }
+    assert data["groups"]["channels"]["settings"]["channels.help"] == "C0PUBLIC01"
+    assert "ai.api_key" not in data["groups"]["ai"]["settings"]
+    assert "features" not in data["groups"]
+    for secret in ("sk-export-me-123456", "xoxb-good", "created-signing"):
+        assert secret not in response.text
+    assert all(
+        not key.startswith(("setup.", "system."))
+        for group in data["groups"].values()
+        for key in group.get("settings", {})
+    )
+
+
+def test_import_shows_a_diff_then_applies_and_is_in_history(client, slack):
+    admin(client, slack)
+    exported = export(
+        client,
+        ["messages", "macros", "category_tags", "channels", "credentials"],
+        "a good passphrase",
+    ).content
+    # change things, so that importing the file changes them back
+    api(
+        client,
+        "/admin/save",
+        {
+            "values": {
+                "msg.ticket_create": "changed since export",
+                "ai.api_key": "sk-different",
+                "channels.help": "C0HELP0001",
+            }
+        },
+    )
+    api(
+        client,
+        "/admin/macros/save",
+        {"name": "extra", "message": "not in the file", "enabled": True},
+    )
+
+    token, read = upload(client, exported, "a good passphrase")
+    assert read.status_code == 200 and "What to import" in read.text
+    assert 'name="group_messages" value="1" checked' in read.text
+    assert (
+        'name="group_channels" value="1" checked' not in read.text
+    )  # differs per instance: off by default
+
+    preview = client.post(
+        "/admin/import",
+        data={
+            "_csrf": token,
+            "action": "preview",
+            "group_messages": "1",
+            "group_macros": "1",
+            "group_credentials": "1",
+            "mode": "replace",
+        },
+    )
+    assert preview.status_code == 200
+    assert "changed since export" in preview.text and "exported welcome" in preview.text
+    assert "?extra" in preview.text and "Macros deleted" in preview.text
+    assert "sk-export-me-123456" not in preview.text and "(secret set)" in preview.text
+    assert (
+        settings.get("msg.ticket_create") == "changed since export"
+    )  # a preview changes nothing
+
+    applied = client.post(
+        "/admin/import",
+        data={
+            "_csrf": token,
+            "action": "apply",
+            "group_messages": "1",
+            "group_macros": "1",
+            "group_credentials": "1",
+            "mode": "replace",
+        },
+    )
+    assert applied.status_code == 303
+    assert settings.get("msg.ticket_create") == "exported welcome"
+    assert settings.get("ai.api_key") == "sk-export-me-123456"
+    assert settings.get("channels.help") == "C0HELP0001"  # channels were not ticked
+    assert "?extra" not in client.get("/admin/macros").text
+    assert "import" in client.get("/admin/history").text
+    api(client, "/admin/save", {"values": {"channels.help": "C0PUBLIC01"}})
+
+
+def test_import_rejects_bad_files_and_wrong_passphrase(client, slack):
+    admin(client, slack)
+    for content, message in (
+        (b"not json at all", "not valid JSON"),
+        (b"[1, 2, 3]", "not a Nephthys export"),
+        (b'{"hello": "world"}', "not a Nephthys export"),
+        (b'{"nephthys_export": 99, "groups": {}}', "newer version"),
+        (b'{"nephthys_export": 1}', "no settings in it"),
+        (b"x" * (2 * 1024 * 1024 + 10), "too big"),
+    ):
+        _token, response = upload(client, content)
+        assert response.status_code == 400 and message in response.text, message
+    exported = export(client, ["credentials"], "a good passphrase").content
+    token, _read = upload(client, exported, "the wrong passphrase")
+    wrong = client.post(
+        "/admin/import",
+        data={"_csrf": token, "action": "preview", "group_credentials": "1"},
+    )
+    assert wrong.status_code == 400 and "Wrong passphrase" in wrong.text
+    nothing = client.post("/admin/import", data={"_csrf": token, "action": "preview"})
+    assert nothing.status_code == 400 and "Tick at least one" in nothing.text
+
+
+def test_import_skips_unknown_and_invalid_settings_without_failing(client, slack):
+    admin(client, slack)
+    content = json.dumps(
+        {
+            "nephthys_export": 1,
+            "groups": {
+                "messages": {
+                    "settings": {
+                        "msg.ticket_create": "from a hand-edited file",
+                        "msg.from_the_future": "x",
+                        "msg.ticket_resolve": "bad {placeholder}",
+                        "slack.bot_token": "xoxb-smuggled",
+                    }
+                },
+                "features": {
+                    "settings": {"stale.days": "not a number", "setup.complete": False}
+                },
+                "macros": {
+                    "macros": [
+                        {"name": "ok", "message": "fine"},
+                        {"name": "", "message": "no name"},
+                        "junk",
+                    ]
+                },
+            },
+        }
+    ).encode()
+    token, _read = upload(client, content)
+    preview = client.post(
+        "/admin/import",
+        data={
+            "_csrf": token,
+            "action": "preview",
+            "group_messages": "1",
+            "group_features": "1",
+            "group_macros": "1",
+        },
+    )
+    assert preview.status_code == 200 and "Skipped (" in preview.text
+    applied = client.post(
+        "/admin/import",
+        data={
+            "_csrf": token,
+            "action": "apply",
+            "group_messages": "1",
+            "group_features": "1",
+            "group_macros": "1",
+        },
+    )
+    assert applied.status_code == 303
+    assert settings.get("msg.ticket_create") == "from a hand-edited file"
+    assert (
+        settings.get("slack.bot_token") == "xoxb-good"
+    )  # a secret outside the encrypted part is ignored
+    assert settings.get("setup.complete") is True
+    assert "?ok" in client.get("/admin/macros").text
+    # the pending upload is gone once applied
+    again = client.post(
+        "/admin/import", data={"_csrf": token, "action": "apply", "group_messages": "1"}
+    )
+    assert again.status_code == 400 and "Upload the file again" in again.text
+
+
+# ---------------------------------------------------------------------------
+# Slack requests, passthrough, repair, lobby
+# ---------------------------------------------------------------------------
+def slack_post(client, body: bytes, content_type: str, secret: str = "created-signing"):
+    ts = str(int(time.time()))
+    return client.post(
+        "/slack/events",
+        content=body,
+        headers={
+            "content-type": content_type,
+            "x-slack-request-timestamp": ts,
+            "x-slack-signature": SignatureVerifier(secret).generate_signature(
+                timestamp=ts, body=body
+            ),
+        },
+    )
+
+
+def test_slack_endpoint_checks_signatures_and_answers_the_url_check(client, slack):
+    challenge = json.dumps({"type": "url_verification", "challenge": "abc123"}).encode()
+    assert (
+        slack_post(client, challenge, "application/json", secret="wrong").status_code
+        == 401
+    )
+    answered = slack_post(client, challenge, "application/json")
+    assert answered.status_code == 200 and "abc123" in answered.text
+    other_channel = json.dumps(
+        {
+            "type": "event_callback",
+            "team_id": "T0TEAM",
+            "event": {
+                "type": "message",
+                "channel": "C0ELSE00001",
+                "text": "hi",
+                "ts": "1.1",
+            },
+        }
+    ).encode()
+    assert slack_post(client, other_channel, "application/json").status_code == 200
+
+
+def test_passthrough_page_test_button_and_log(client, slack, monkeypatch):
+    admin(client, slack)
+    from nephthys.utils.env import env
+    from tests.test_slack import FakeUpstream
+
+    assert api(client, "/admin/passthrough/test", {}).status_code == 400  # no URL yet
+    api(
+        client,
+        "/admin/save",
+        {
+            "values": {
+                "feature.passthrough": True,
+                "passthrough.url": "https://mine.example.com/slack",
+            }
+        },
+    )
+    upstream = FakeUpstream(status=204, body=b"")
+    monkeypatch.setattr(env, "session", upstream)
+    assert api(client, "/admin/passthrough/test", {}).json() == {
+        "ok": True,
+        "status": 204,
+    }
+    sent = upstream.requests[0]
+    assert SignatureVerifier("created-signing").is_valid_request(
+        sent["data"], sent["headers"]
+    )
+
+    # a button Nephthys knows nothing about goes to the owner's server
+    upstream.status, upstream.body = 200, b'{"text":"from my server"}'
+    from urllib.parse import urlencode
+
+    body = urlencode(
+        {
+            "payload": json.dumps(
+                {
+                    "type": "block_actions",
+                    "actions": [{"action_id": "my_button", "type": "button"}],
+                }
+            )
+        }
+    ).encode()
+    relayed = slack_post(client, body, "application/x-www-form-urlencoded")
+    assert relayed.status_code == 200 and relayed.json() == {"text": "from my server"}
+    page = client.get("/admin/s/passthrough").text
+    assert "my_button" in page and "nephthys_passthrough_test" in page
+    api(client, "/admin/save", {"values": {"feature.passthrough": False}})
+
+
+def test_repair_page_needs_the_password_and_can_fix_things(client, slack):
+    assert client.get("/setup/repair").headers["location"] == "/setup"
+    token = csrf_of(client.get("/setup?to=repair"))
+    unlocked = client.post(
+        "/setup?to=repair", data={"_csrf": token, "password": "test-setup-password"}
+    )
+    assert unlocked.headers["location"] == "/setup/repair"
+    page = client.get("/setup/repair")
+    assert (
+        page.status_code == 200
+        and "Grant admin access" in page.text
+        and "xoxb-good" not in page.text
+    )
+
+    bad = client.post(
+        "/setup/repair",
+        data={"_csrf": token, "action": "credentials", "slack.bot_token": "xoxb-wrong"},
+    )
+    assert bad.status_code == 400 and settings.get("slack.bot_token") == "xoxb-good"
+    fixed = client.post(
+        "/setup/repair",
+        data={
+            "_csrf": token,
+            "action": "credentials",
+            "slack.client_secret": "rotated-secret",
+        },
+    )
+    assert (
+        fixed.status_code == 200
+        and settings.get("slack.client_secret") == "rotated-secret"
+    )
+    assert settings.get("slack.bot_token") == "xoxb-good"  # empty boxes are left alone
+
+    granted = client.post(
+        "/setup/repair",
+        data={"_csrf": token, "action": "admin", "slack_id": "U0OUTSIDER"},
+    )
+    assert granted.status_code == 200 and "is now an admin" in granted.text
+    assert (
+        client.post(
+            "/setup/repair",
+            data={"_csrf": token, "action": "admin", "slack_id": "nope"},
+        ).status_code
+        == 400
+    )
+    sign_in(client, slack, "U0OUTSIDER")
+    assert client.get("/admin/status").status_code == 200
+
+
+def test_setup_password_attempts_are_limited(client):
+    token = csrf_of(client.get("/setup"))
+    statuses = [
+        client.post(
+            "/setup", data={"_csrf": token, "password": f"guess-{i}"}
+        ).status_code
+        for i in range(10)
+    ]
+    assert statuses[0] == 403 and statuses[-1] == 429
+    locked = client.post(
+        "/setup", data={"_csrf": token, "password": "test-setup-password"}
+    )
+    assert locked.status_code == 429
+    from nephthys.web import setup
+
+    setup._attempts.clear()
+
+
+def test_lobby_api_keys_work_for_any_member(client, slack):
+    sign_in(client, slack, "U0ADMIN")
+    page = client.get("/lobby/api_keys")
+    token = csrf_of(page)
+    assert (
+        client.post("/lobby/api_keys/create", data={"label": "no csrf"}).status_code
+        == 400
+    )
+    created = client.post(
+        "/lobby/api_keys/create", data={"_csrf": token, "label": "my script"}
+    )
+    assert created.status_code == 201
+    found = re.search(r"sk_neph_[A-Za-z0-9_\-]+", created.text)
+    assert found
+    key = found.group(0)
+    assert (
+        client.get(
+            "/api/tickets?status=open", headers={"Authorization": f"Bearer {key}"}
+        ).status_code
+        == 200
+    )
+    assert (
+        client.get(
+            "/api/tickets?status=open",
+            headers={"Authorization": "Bearer sk_neph_wrong"},
+        ).status_code
+        == 401
+    )
+    assert (
+        "my script" in client.get("/lobby/api_keys").text
+        and key not in client.get("/lobby/api_keys").text
+    )
+
+
+def test_features_can_switch_the_api_and_lobby_off(client, slack):
+    admin(client, slack)
+    assert client.get("/api/stats").status_code == 200
+    api(
+        client,
+        "/admin/save",
+        {"values": {"feature.public_api": False, "feature.lobby": False}},
+    )
+    assert client.get("/api/stats").status_code == 404
+    assert client.get("/lobby").status_code == 404
+    api(
+        client,
+        "/admin/save",
+        {"values": {"feature.public_api": True, "feature.lobby": True}},
+    )
+
+
+def test_pausing_shows_a_banner_and_signing_out_ends_the_session(client, slack):
+    admin(client, slack)
+    api(client, "/admin/save", {"values": {"bot.paused": True}})
+    assert "The bot is paused" in client.get("/admin").text
+    api(client, "/admin/save", {"values": {"bot.paused": False}})
+    assert client.get("/logout").status_code == 303
+    assert client.get("/admin").status_code == 303
+
+
+def test_pages_carry_security_headers(client, slack):
+    response = client.get("/login")
+    assert response.headers["x-frame-options"] == "DENY"
+    assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+    assert (
+        "script-src" not in response.headers["content-security-policy"]
+        or "'unsafe-inline'"
+        not in response.headers["content-security-policy"]
+        .split("script-src")[1]
+        .split(";")[0]
+    )
+    cookie = response.headers.get("set-cookie", "")
+    assert "httponly" in cookie.lower() and "secure" in cookie.lower()
+    assert client.get("/login?next=//evil.example").status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# The bot itself, driven by Slack events, using what was configured above
+# ---------------------------------------------------------------------------
+HELP = "C0PUBLIC01"
+
+
+def slack_event(client, inner: dict):
+    body = json.dumps(
+        {
+            "token": "x",
+            "team_id": "T0TEAM",
+            "api_app_id": "A0APP",
+            "type": "event_callback",
+            "event_id": f"Ev{time.time_ns()}",
+            "event_time": int(time.time()),
+            "authorizations": [
+                {"team_id": "T0TEAM", "user_id": "U0BOT", "is_bot": True}
+            ],
+            "event": inner,
+        }
+    ).encode()
+    response = slack_post(client, body, "application/json")
+    assert response.status_code == 200, response.text
+    return response
+
+
+def wait_for(client, coroutine_function, *args, timeout: float = 5.0):
+    """Poll the database until the bot's background work shows up."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        result = run(client, coroutine_function, *args)
+        if result:
+            return result
+        time.sleep(0.05)
+    raise AssertionError("the bot did not get there in time")
+
+
+async def ticket_for(ts: str):
+    from nephthys.database.tables import Ticket
+
+    return await Ticket.objects().where(Ticket.msg_ts == ts).first()
+
+
+async def closed_ticket_for(ts: str):
+    from nephthys.database.enums import TicketStatus
+
+    ticket = await ticket_for(ts)
+    return ticket if ticket and ticket.status == TicketStatus.CLOSED else None
+
+
+def test_a_question_becomes_a_ticket_with_the_configured_messages(client, slack):
+    admin(client, slack)
+    # no AI key: these tests must never reach a real AI provider
+    api(client, "/admin/save", {"values": {}, "clear": ["ai.api_key"]})
+    api(
+        client,
+        "/admin/save",
+        {
+            "values": {
+                "msg.first_ticket_create": "welcome (user), ask away in <#{help_channel}>",
+                "msg.resolve_ticket_button": "All sorted",
+                "feature.wait_time": False,
+            }
+        },
+    )
+    slack.users.add("U0ASKER")
+    slack_event(
+        client,
+        {
+            "type": "message",
+            "channel": HELP,
+            "user": "U0ASKER",
+            "text": "how do I ship?",
+            "ts": "1700000100.000100",
+            "channel_type": "channel",
+        },
+    )
+    ticket = wait_for(client, ticket_for, "1700000100.000100")
+    assert ticket.description == "how do I ship?"
+    in_thread = [
+        m
+        for m in slack.messages
+        if m.get("channel") == HELP and m.get("thread_ts") == "1700000100.000100"
+    ]
+    assert in_thread, slack.messages
+    assert "welcome u0asker, ask away in <#C0PUBLIC01>" in json.dumps(in_thread[0])
+    assert "All sorted" in json.dumps(in_thread[0])
+    assert any(m.get("channel") == "C0TICKETS1" for m in slack.messages)
+
+
+def test_messages_outside_the_help_channel_and_while_paused_are_ignored(client, slack):
+    admin(client, slack)
+    slack_event(
+        client,
+        {
+            "type": "message",
+            "channel": "C0ELSE00001",
+            "user": "U0ASKER",
+            "text": "elsewhere",
+            "ts": "1700000200.000100",
+        },
+    )
+    api(client, "/admin/save", {"values": {"bot.paused": True}})
+    slack_event(
+        client,
+        {
+            "type": "message",
+            "channel": HELP,
+            "user": "U0ASKER",
+            "text": "while paused",
+            "ts": "1700000300.000100",
+        },
+    )
+    time.sleep(0.4)
+    assert run(client, ticket_for, "1700000200.000100") is None
+    assert run(client, ticket_for, "1700000300.000100") is None
+    api(client, "/admin/save", {"values": {"bot.paused": False}})
+
+
+def test_helpers_run_macros_from_the_web_ui_in_threads(client, slack):
+    admin(client, slack)
+    thread = "1700000100.000100"
+    slack_event(
+        client,
+        {
+            "type": "message",
+            "channel": HELP,
+            "user": "U0HELPER",
+            "text": "?doc",
+            "ts": "1700000101.000100",
+            "thread_ts": thread,
+        },
+    )
+    for _ in range(100):
+        if any(
+            "read https://faq.example u0asker" in str(m.get("text"))
+            for m in slack.messages
+        ):
+            break
+        time.sleep(0.05)
+    assert any(
+        "read https://faq.example u0asker" in str(m.get("text")) for m in slack.messages
+    ), slack.messages
+
+    slack.messages.clear()
+    api(
+        client,
+        "/admin/save",
+        {"values": {"msg.error_macro_unknown": "no macro called {name}, sorry"}},
+    )
+    slack_event(
+        client,
+        {
+            "type": "message",
+            "channel": HELP,
+            "user": "U0HELPER",
+            "text": "?nonsense",
+            "ts": "1700000102.000100",
+            "thread_ts": thread,
+        },
+    )
+    for _ in range(100):
+        if slack.messages:
+            break
+        time.sleep(0.05)
+    assert slack.messages[-1]["text"] == "no macro called nonsense, sorry"
+    assert slack.messages[-1]["user"] == "U0HELPER"  # only the helper sees it
+
+    # a switched-off built-in macro is as good as unknown
+    slack.messages.clear()
+    slack_event(
+        client,
+        {
+            "type": "message",
+            "channel": HELP,
+            "user": "U0HELPER",
+            "text": "?thread",
+            "ts": "1700000103.000100",
+            "thread_ts": thread,
+        },
+    )
+    for _ in range(100):
+        if slack.messages:
+            break
+        time.sleep(0.05)
+    assert slack.messages[-1]["text"] == "no macro called thread, sorry"
+
+
+def test_resolving_uses_the_configured_alias_and_message(client, slack):
+    admin(client, slack)
+    thread = "1700000100.000100"
+    api(
+        client,
+        "/admin/save",
+        {
+            "values": {
+                "msg.ticket_resolve": "sorted by <@{user_id}>, new questions go in <#{help_channel}>"
+            }
+        },
+    )
+    slack.overrides["conversations.replies"] = {
+        "ok": True,
+        "messages": [{"ts": thread, "user": "U0ASKER", "text": "how do I ship?"}],
+    }
+    slack.messages.clear()
+    # "fixed" was added as another name for ?resolve in an earlier test
+    slack_event(
+        client,
+        {
+            "type": "message",
+            "channel": HELP,
+            "user": "U0HELPER",
+            "text": "?fixed",
+            "ts": "1700000104.000100",
+            "thread_ts": thread,
+        },
+    )
+    ticket = wait_for(client, closed_ticket_for, thread)
+    assert ticket.closed_at is not None
+    assert any(
+        "sorted by <@U0HELPER>, new questions go in <#C0PUBLIC01>" in json.dumps(m)
+        for m in slack.messages
+    ), slack.messages
+
+
+def test_message_shortcuts_edit_and_delete_bot_messages(client, slack):
+    admin(client, slack)
+    from urllib.parse import urlencode
+
+    def shortcut(callback: str, user: str, message: dict):
+        payload = {
+            "type": "message_action",
+            "callback_id": callback,
+            "trigger_id": "trig",
+            "team": {"id": "T0TEAM"},
+            "user": {"id": user},
+            "channel": {"id": HELP},
+            "message": message,
+        }
+        return slack_post(
+            client,
+            urlencode({"payload": json.dumps(payload)}).encode(),
+            "application/x-www-form-urlencoded",
+        )
+
+    def submit(callback: str, user: str, state: dict):
+        payload = {
+            "type": "view_submission",
+            "team": {"id": "T0TEAM"},
+            "user": {"id": user},
+            "view": {
+                "type": "modal",
+                "callback_id": callback,
+                "private_metadata": json.dumps(
+                    {"channel": HELP, "ts": "1700000500.000100", "thread_ts": None}
+                ),
+                "state": {"values": state},
+            },
+        }
+        return slack_post(
+            client,
+            urlencode({"payload": json.dumps(payload)}).encode(),
+            "application/x-www-form-urlencoded",
+        )
+
+    bot_message = {
+        "ts": "1700000500.000100",
+        "bot_id": "B0BOT",
+        "text": "old text",
+        "blocks": [
+            {"type": "section", "text": {"type": "mrkdwn", "text": "old text"}},
+            {"type": "actions", "elements": []},
+        ],
+    }
+
+    # someone outside the team is refused, and so is editing a human's message
+    slack.messages.clear()
+    assert (
+        shortcut("nephthys_edit_message", "U0OUTSIDER2", bot_message).status_code == 200
+    )
+    assert slack.messages[-1]["text"] == "Only helpers can edit or delete my messages."
+    assert (
+        shortcut(
+            "nephthys_edit_message",
+            "U0HELPER",
+            {"ts": "1.2", "user": "U0ASKER", "text": "mine"},
+        ).status_code
+        == 200
+    )
+    assert (
+        slack.messages[-1]["text"]
+        == "That message wasn't posted by me, so I can't change it."
+    )
+    assert slack.called("views.open") == []
+
+    assert shortcut("nephthys_edit_message", "U0HELPER", bot_message).status_code == 200
+    opened = slack.called("views.open")[-1]["view"]
+    opened = json.loads(opened) if isinstance(opened, str) else opened
+    assert opened["blocks"][0]["element"]["initial_value"] == "old text"
+
+    slack.overrides["conversations.replies"] = {"ok": True, "messages": [bot_message]}
+    empty = submit(
+        "nephthys_edit_message_view", "U0HELPER", {"text": {"text": {"value": "   "}}}
+    )
+    assert "can't be empty" in empty.text and slack.called("chat.update") == []
+    saved = submit(
+        "nephthys_edit_message_view",
+        "U0HELPER",
+        {"text": {"text": {"value": "new text"}}},
+    )
+    assert saved.status_code == 200
+    update = slack.called("chat.update")[-1]
+    assert update["ts"] == "1700000500.000100" and update["text"] == "new text"
+    blocks = (
+        json.loads(update["blocks"])
+        if isinstance(update["blocks"], str)
+        else update["blocks"]
+    )
+    assert blocks[0]["text"]["text"] == "new text" and blocks[1]["type"] == "actions"
+
+    assert submit("nephthys_delete_message_view", "U0HELPER", {}).status_code == 200
+    assert slack.called("chat.delete")[-1]["ts"] == "1700000500.000100"
+    history = client.get("/admin/history?q=message:").text
+    assert "old text" in history and "new text" in history
+
+    # switched off, the shortcuts do nothing
+    api(client, "/admin/save", {"values": {"feature.shortcuts": False}})
+    before = len(slack.called("views.open"))
+    shortcut("nephthys_delete_message", "U0HELPER", bot_message)
+    assert len(slack.called("views.open")) == before
+    api(client, "/admin/save", {"values": {"feature.shortcuts": True}})
+
+
+def test_helpers_do_not_see_admin_settings_in_history(client, slack):
+    admin(client, slack)
+    api(
+        client,
+        "/admin/save",
+        {
+            "values": {
+                "passthrough.url": "https://example.com/hook-7f3a",
+                "msg.feedback_thanks": "thanks a lot!",
+            }
+        },
+    )
+    assert "hook-7f3a" in client.get("/admin/history").text
+    sign_in(client, slack, "U0HELPER")
+    for path in ("/admin/history", "/admin/history?q=passthrough", "/admin"):
+        text = client.get(path).text
+        assert "hook-7f3a" not in text, path
+    assert "thanks a lot!" in client.get("/admin/history").text
+
+
+def test_setup_unlock_expires(client, slack, monkeypatch):
+    token = csrf_of(client.get("/setup?to=repair"))
+    client.post(
+        "/setup?to=repair", data={"_csrf": token, "password": "test-setup-password"}
+    )
+    assert client.get("/setup/repair").status_code == 200
+    from nephthys.web import setup
+
+    monkeypatch.setattr(setup, "UNLOCK_SECONDS", -1)
+    assert client.get("/setup/repair").headers["location"] == "/setup"
+
+
+def test_many_wrong_guesses_slow_everyone_down_but_never_lock_the_owner_out(
+    client, monkeypatch
+):
+    from nephthys.web import setup
+
+    naps = []
+
+    async def nap(seconds):
+        naps.append(seconds)
+
+    monkeypatch.setattr(setup, "MAX_ATTEMPTS_OVERALL", 12)
+    monkeypatch.setattr(setup.asyncio, "sleep", nap)
+    # in production uvicorn turns the proxy header into the client address
+    monkeypatch.setattr(
+        setup, "_client", lambda req: req.headers.get("x-forwarded-for", "direct")
+    )
+    token = csrf_of(client.get("/setup"))
+    # forged addresses get past the per-address limit...
+    statuses = [
+        client.post(
+            "/setup",
+            data={"_csrf": token, "password": "guess"},
+            headers={"X-Forwarded-For": f"10.0.0.{i}"},
+        ).status_code
+        for i in range(16)
+    ]
+    assert set(statuses) == {403}
+    # ...so past the overall limit every attempt is slowed down
+    assert naps and set(naps) == {setup.SLOW_DOWN_SECONDS}
+    # and the owner, from their own address, still gets in with the right password
+    right = client.post(
+        "/setup",
+        data={"_csrf": token, "password": "test-setup-password"},
+        headers={"X-Forwarded-For": "192.0.2.7"},
+    )
+    assert right.status_code == 303
+    setup._attempts.clear()
+
+
+def test_the_person_who_ran_setup_can_be_demoted_for_good(client, slack):
+    admin(client, slack)
+    api(client, "/admin/save", {"values": {"people.maintainer": "U0CREATOR"}})
+    sign_in(client, slack, "U0OUTSIDER")  # made admin on the repair page earlier
+    assert (
+        api(
+            client, "/admin/users/role", {"slack_id": "U0SETUP", "admin": False}
+        ).json()["ok"]
+        is True
+    )
+    assert api(client, "/admin/users/sync", {}).json()["ok"] is True
+
+    async def is_admin(slack_id):
+        from nephthys.database.tables import User
+
+        user = await User.objects().where(User.slack_id == slack_id).first()
+        return bool(user and user.admin)
+
+    assert run(client, is_admin, "U0SETUP") is False
+    assert run(client, is_admin, "U0OUTSIDER") is True
+
+
+def test_admins_who_left_the_workspace_lose_access_at_the_next_sync(client, slack):
+    sign_in(client, slack, "U0OUTSIDER")
+    assert client.get("/admin/status").status_code == 200
+    slack.users.discard("U0OUTSIDER")  # Slack now answers user_not_found
+    assert api(client, "/admin/users/sync", {}).status_code == 200
+    assert client.get("/admin/status").status_code == 403
+
+
+def test_reply_macros_cannot_shadow_enabled_built_ins(client, slack):
+    async def shadow():
+        from nephthys.database.tables import Macro
+        from nephthys.macros import builtin_enabled
+        from nephthys.macros import builtin_names
+        from nephthys.macros import macros
+
+        # as the Slack App Home or an import could create it
+        await Macro(name="reopen", message="not the real reopen").save()
+        claimed = [
+            m.name
+            for m in macros
+            if builtin_enabled(m) and "reopen" in builtin_names(m)
+        ]
+        await Macro.delete().where(Macro.name == "reopen")
+        return claimed
+
+    assert run(client, shadow) == ["reopen"]

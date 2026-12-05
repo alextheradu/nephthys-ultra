@@ -1,0 +1,22 @@
+{% extends "web/base.jinja" %}
+{% block title %}History{% endblock %}
+{% block content %}
+<div class="page-head"><h1>History</h1><p>Every change to the configuration. Secrets are never recorded.</p>
+<form class="row" method="get"><input type="search" name="q" value="{{ search }}" placeholder="Filter by setting key" aria-label="Filter"><button class="button">Filter</button></form></div>
+{% for c in changes %}
+<article class="change">
+  <header><strong>{{ c.label }}</strong> <span class="muted">{{ c.section }} · {{ c.who }} · {{ c.source }} · <time datetime="{{ c.when.isoformat() }}">{{ c.when.strftime("%d %b %Y %H:%M") }}</time></span>
+    {% if c.can_rollback and (is_admin or not c.admin_only) %}<button type="button" class="button small" data-rollback="{{ c.id }}">Roll back</button>{% endif %}</header>
+  <div class="diff">
+    <div class="diff-old"><span class="diff-tag">Before</span><pre>{% if c.old is none %}(nothing){% elif c.old is string %}{{ c.old }}{% else %}{{ c.old | tojson }}{% endif %}</pre></div>
+    <div class="diff-new"><span class="diff-tag">After</span><pre>{% if c.new is none %}(removed){% elif c.new is string %}{{ c.new }}{% else %}{{ c.new | tojson }}{% endif %}</pre></div>
+  </div>
+</article>
+{% else %}
+<p class="empty-note">{{ "Nothing matches that filter." if search else "No changes yet." }}</p>
+{% endfor %}
+<div class="row pager">
+  {% if page_number > 1 %}<a class="button" href="?page={{ page_number - 1 }}&amp;q={{ search | urlencode }}">Newer</a>{% endif %}
+  {% if has_more %}<a class="button" href="?page={{ page_number + 1 }}&amp;q={{ search | urlencode }}">Older</a>{% endif %}
+</div>
+{% endblock %}

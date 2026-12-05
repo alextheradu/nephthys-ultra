@@ -9,6 +9,7 @@ from blockkit import Section
 from slack_sdk.errors import SlackApiError
 from slack_sdk.web.async_client import AsyncWebClient
 
+from nephthys.config.store import settings
 from nephthys.database.enums import TicketStatus
 from nephthys.database.tables import Ticket
 from nephthys.database.tables import User
@@ -21,26 +22,6 @@ from nephthys.utils.ticket_methods import delete_message
 from nephthys.utils.ticket_methods import reply_to_ticket
 
 
-CREDIT_INSTRUCTIONS = (
-    "Pick who gets credit for helping with this ticket. Choose the person who did the "
-    "most to answer or solve the poster's question, judged by the substance of their "
-    "replies, not just how many. Each reply has a 'role': 'poster' is the person who "
-    "asked; everyone else is a helper or a community member, and community members "
-    "are just as eligible as helpers. The poster staying silent, not thanking anyone, "
-    "or leaving the channel does NOT mean nobody helped. Ignore replies that add "
-    "nothing (thanks, +1, chatter). A redirect, link or pointer to the right resource "
-    "(e.g. a form, channel or doc) IS a real answer and deserves credit, even if the "
-    "question was about something other than Hack Club support or the poster never "
-    "replied. If anyone made a genuine attempt to help a real person, pick them."
-)
-# Asked separately from the credit choice: offering "no one" alongside the helpers
-# pulls probability away from real answers, so it is decided here instead.
-JUNK_INSTRUCTIONS = (
-    "Default to genuine. Answer junk ONLY if the original post is itself unmistakably "
-    "a test, spam, gibberish or a joke. Vague, short, off-topic, mistaken-channel, "
-    "advertising, greeting, or poorly worded posts, and posts where a helper replied, "
-    "are genuine."
-)
 # Replies that only manage the thread are not help, so they never count towards credit
 HOUSEKEEPING = re.compile(
     r"^\s*\?\w+\s*$"  # macro commands like ?resolve
@@ -95,7 +76,7 @@ async def resolve(
             channel=env.slack_help_channel,
             thread_ts=ts,
             user=resolver,
-            text="Only helpers or the original poster can mark this thread as resolved.",
+            text=env.transcript.error_resolve_denied,
         )
         return
 
@@ -109,7 +90,7 @@ async def resolve(
             channel=env.slack_help_channel,
             thread_ts=ticket.msg_ts,
             user=resolver,
-            text="Cannot mark as resolved — this ticket is already resolved!",
+            text=env.transcript.error_already_resolved,
         )
         return
 
@@ -166,12 +147,12 @@ async def resolve(
                 questions={
                     "kind": {
                         "type": "choice",
-                        "instructions": JUNK_INSTRUCTIONS,
+                        "instructions": settings.get("prompt.junk_instructions"),
                         "criteria": JUNK_CRITERIA,
                     },
                     "credit": {
                         "type": "choice",
-                        "instructions": CREDIT_INSTRUCTIONS,
+                        "instructions": settings.get("prompt.credit_instructions"),
                         "criteria": {
                             c.slack_id: (
                                 f"{names[c.slack_id]}: "
@@ -217,7 +198,7 @@ async def resolve(
     if env.enable_feedback:
         actions.add_element(
             Button(
-                text="Give feedback",
+                text=env.transcript.feedback_button,
                 action_id="feedback-button",
                 value=f"{tkt.id}",
             )

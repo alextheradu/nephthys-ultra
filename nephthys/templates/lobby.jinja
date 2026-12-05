@@ -1,42 +1,14 @@
-<!DOCTYPE html>
-<html lang="en">
-
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>{{ app_title }} lobby</title>
-  <style>
-    html {
-      font-family: sans-serif;
-      color-scheme: light dark;
-    }
-  </style>
-</head>
-
-<body>
-  {% if user %}
-  <h1>Heidi's lobby ({{ app_title }})</h1>
-  <p>welcome {{ user.slack_id }} :)</p>
-  <p>here are some things you can do! </p>
-  <ul>
-    <li><a href="/lobby/api_keys">create or manage your API keys</a></li>
-  </ul>
-
-  <p>oh, and if you need to, you can <a href="/lobby/logout" title=";'(">log out</a>.</p>
-
-  <details>
-    <summary>details for nerds</summary>
-    <ul>
-      <li>your slack ID: {{ user.slack_id }}</li>
-      <li>your Nephthys user ID: {{ user.id }}</li>
-      {# <li>your HCA user ID</li> #}
-    </ul>
-  </details>
-  {% else %}
-  <p><em>you step into Heidi's lobby.</em></p>
-
-  <p>hi! uh, before you go any further, could I ask you to <a href="/lobby/login">log in with Hack Club Auth</a>?</p>
-  {% endif %}
-</body>
-
-</html>
+{% extends "web/plain.jinja" %}
+{% block title %}Lobby{% endblock %}
+{% block card %}
+<h1>Lobby</h1>
+{% if user %}
+<p>Signed in as <strong>{{ user.username or user.slack_id }}</strong>.</p>
+<p><a class="button primary wide" href="/lobby/api_keys">Manage your API keys</a></p>
+{% if role in ("helper", "admin") %}<p><a class="button wide" href="/admin">Bot settings</a></p>{% endif %}
+<p><a href="/logout">Sign out</a></p>
+{% else %}
+<p>Sign in to create API keys for this bot's stats API.</p>
+<p><a class="button primary wide" href="/login?next=/lobby">Sign in with Slack</a></p>
+{% endif %}
+{% endblock %}

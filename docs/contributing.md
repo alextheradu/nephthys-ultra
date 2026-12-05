@@ -22,6 +22,22 @@ However, if you aren't able to do that, you can run them manually (after making 
 uv run pre-commit run --all-files
 ```
 
+### Adding a setting
+
+Every setting is declared once in `nephthys/config/definitions.py`. Declare it
+there and it appears in the web UI, in export and import, and in the change
+history, with validation. Read it in code with `settings.get("your.key")`, or
+`env.transcript.<name>` for a message. Never read `os.environ` for
+configuration.
+
+Defaults must stay generic: no program names, no channel or user IDs, no
+workspace links. A test enforces this.
+
+### Tests
+
+Run `uv run pytest`. See the README for the end-to-end tests, which need a
+Postgres database.
+
 ## Branches, PRs, and commits
 
 See the [Hack Club Contribution Guidelines](https://github.com/hackclub/.github/blob/main/CONTRIBUTING.md) for information about the GitHub Flow, how to name commits, and similar things.

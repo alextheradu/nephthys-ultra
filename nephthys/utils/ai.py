@@ -7,23 +7,36 @@ from typing import TypedDict
 import httpx
 from openai import AsyncOpenAI
 
-from nephthys.utils.env import get_environ
+from nephthys.config.store import settings
 
 type StructuredGuidance = str | dict[str, Any] | list[Any]
 
-DEFAULT_BASE_URL = "https://ai.hackclub.com/proxy/v1"
 
-# HACK_CLUB_AI_* are the old names, still read so existing deployments keep working
-api_key = get_environ("AI_API_KEY") or get_environ("HACK_CLUB_AI_API_KEY")
-base_url = (
-    get_environ("AI_BASE_URL")
-    or get_environ("HACK_CLUB_AI_BASE_URL")
-    or DEFAULT_BASE_URL
-).rstrip("/")
+class _AIClient:
+    """The OpenAI-compatible client for the configured provider.
 
-ai_client: AsyncOpenAI | None = (
-    AsyncOpenAI(api_key=api_key, base_url=base_url) if api_key else None
-)
+    Falsy while no API key is set, so `if not ai_client` keeps working. The
+    real client is rebuilt whenever the key or base URL changes."""
+
+    def __init__(self) -> None:
+        self._client: AsyncOpenAI | None = None
+        self._config: tuple[str, str] | None = None
+
+    def __bool__(self) -> bool:
+        return bool(settings.get("ai.api_key"))
+
+    def _current(self) -> AsyncOpenAI:
+        config = (settings.get("ai.api_key"), settings.get("ai.base_url"))
+        if self._client is None or self._config != config:
+            self._client = AsyncOpenAI(api_key=config[0], base_url=config[1])
+            self._config = config
+        return self._client
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._current(), name)
+
+
+ai_client: Any = _AIClient()
 
 
 def provider_routing(model: str) -> dict[str, Any]:
@@ -71,10 +84,11 @@ async def decisions(
 
     Hack Club AI proxies this at `<AI_BASE_URL>/jev/systemone`.
     Raises `httpx.HTTPStatusError` on API error."""
+    api_key = settings.get("ai.api_key")
     if not api_key:
-        raise RuntimeError("AI_API_KEY is not set")
+        raise RuntimeError("No AI API key is configured")
     response = await _http_client.post(
-        f"{base_url}/jev/systemone",
+        f"{settings.get('ai.base_url')}/jev/systemone",
         headers={"Authorization": f"Bearer {api_key}"},
         json={"model": model, "state": state, "questions": questions},
     )

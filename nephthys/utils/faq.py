@@ -7,6 +7,7 @@ from httpx import HTTPStatusError
 from pydantic import BaseModel
 from slack_sdk.web.async_client import AsyncWebClient
 
+from nephthys.config.store import settings
 from nephthys.utils.ai import ai_client
 from nephthys.utils.ai import ChoiceQuestion
 from nephthys.utils.ai import decisions
@@ -345,6 +346,8 @@ async def match_faq(text: str, not_identity_verified: bool = False) -> FaqMatch:
 
     state: dict = {"message": {"message_content": text}}
     instructions = f"A participant in {program} sent this support message. Which FAQ entry directly answers their question?"
+    if settings.get("prompt.faq_extra"):
+        instructions += " " + settings.get("prompt.faq_extra")
     if not_identity_verified:
         state["user"] = {"identity_verified": False}
         instructions += (

@@ -1,0 +1,52 @@
+{% extends "web/base.jinja" %}
+{% block title %}Tags{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Tags</h1>
+{% if not can_edit %}<p class="note">Only admins can change tags on this instance.</p>{% endif %}</div>
+
+<section class="settings-section">
+  <h2>Team tags</h2>
+  <p class="section-intro">Mark a ticket as belonging to a group of people. Subscribers get a DM; people subscribe on the bot's App Home in Slack.</p>
+  <ul class="item-list">
+    {% for t in team_tags %}
+    <li class="item" data-tag='{{ {"kind": "team", "id": t.id, "name": t.name} | tojson_safe | forceescape }}'>
+      <div class="item-main"><div class="item-title">{{ t.name }}</div></div>
+      {% if can_edit %}<button type="button" class="button small" data-tag-edit>Edit</button>{% endif %}
+    </li>
+    {% else %}<li class="empty-note">No team tags yet.</li>{% endfor %}
+  </ul>
+  {% if can_edit %}<button type="button" class="button" data-tag-new="team">Add a team tag</button>{% endif %}
+</section>
+
+<section class="settings-section">
+  <h2>Category tags</h2>
+  <p class="section-intro">One per ticket, picked by the AI from these descriptions. Write each description as what a matching question looks like.</p>
+  <ul class="item-list">
+    {% for t in category_tags %}
+    <li class="item" data-tag='{{ {"kind": "category", "id": t.id, "name": t.name, "slug": t.slug, "description": t.description or ""} | tojson_safe | forceescape }}'>
+      <div class="item-main"><div class="item-title">{{ t.name }} <code class="alias">{{ t.slug }}</code></div>
+      <div class="item-text">{{ t.description or "No description: the AI only has the name to go on." }}</div></div>
+      {% if can_edit %}<button type="button" class="button small" data-tag-edit>Edit</button>{% endif %}
+    </li>
+    {% else %}<li class="empty-note">No category tags yet.</li>{% endfor %}
+  </ul>
+  {% if can_edit %}<button type="button" class="button" data-tag-new="category">Add a category</button>{% endif %}
+</section>
+
+<dialog id="tag-dialog">
+  <form id="tag-form" class="stack">
+    <h2 id="tag-dialog-title">Tag</h2>
+    <label>Name <input type="text" name="name" required maxlength="100">
+      <span class="field-error" data-error-for="name" hidden></span></label>
+    <label data-category-only>Slug <span class="hint">snake_case, used by the API</span><input type="text" name="slug" maxlength="100" pattern="[a-z0-9_]+">
+      <span class="field-error" data-error-for="slug" hidden></span></label>
+    <label data-category-only>Description <textarea name="description" rows="3" maxlength="2000"></textarea></label>
+    <div class="actions">
+      <button type="button" class="button danger" data-tag-delete>Delete</button>
+      <span class="spacer"></span>
+      <button type="button" class="button" data-close>Cancel</button>
+      <button class="button primary">Save</button>
+    </div>
+  </form>
+</dialog>
+{% endblock %}

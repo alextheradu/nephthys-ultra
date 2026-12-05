@@ -4,6 +4,7 @@ from datetime import timedelta
 from datetime import timezone
 from zoneinfo import ZoneInfo
 
+from nephthys.config.store import settings
 from nephthys.database.enums import TicketStatus
 from nephthys.database.tables import TagsOnTickets
 from nephthys.database.tables import Ticket
@@ -81,7 +82,7 @@ async def send_daily_stats():
     Calculates and sends statistics for the previous day to a Slack channel.
     This task is intended to be run at midnight.
     """
-    london_tz = ZoneInfo("Europe/London")
+    london_tz = ZoneInfo(settings.get("summary.timezone"))
     now_london = datetime.now(london_tz)
     today_midnight_london = now_london.replace(
         hour=0, minute=0, second=0, microsecond=0
@@ -114,7 +115,7 @@ async def send_daily_stats():
             if not e["user"].helper and e["count"] > HIRE_MIN_CLOSED
         ][:HIRE_MAX_SHOWN]
         hire_str = (
-            "\n:rac_info: *a few helpers you may want to kidnap:*\n"
+            "\n*a few non-helpers who have been closing a lot of tickets:*\n"
             + "\n".join(
                 f"• <@{e['user'].slack_id}> - {e['count']} closed tickets"
                 for e in hire_candidates
@@ -140,17 +141,15 @@ async def send_daily_stats():
             tz=timezone(now_london.utcoffset() or timedelta(0))
         )
 
-        msg = f"""
-um, um, hi there! hope i'm not disturbing you, but i just wanted to let you know that i've got some stats for you! :rac_cute:
-
-*:mc-clock: in the last 24 hours...* _(that's a day, right? right? that's a day, yeah ok)_
-:rac_woah: *{stats.new_tickets_total}* total tickets were opened and you managed to close *{stats.closed_today_from_today}* of them! congrats!! :D
-:rac_info: *{stats.assigned_today_in_progress}* tickets have been assigned to users, and *{stats.new_tickets_still_open}* are still open
-you managed to close a whopping *{stats.closed_today}* tickets in the last 24 hours, well done!
-
-*:rac_info: today's leaderboard*
-{daily_leaderboard_str}
-{hire_str}"""
+        msg = env.transcript.daily_summary.format(
+            opened=stats.new_tickets_total,
+            closed_from_today=stats.closed_today_from_today,
+            assigned=stats.assigned_today_in_progress,
+            still_open=stats.new_tickets_still_open,
+            closed=stats.closed_today,
+            leaderboard=daily_leaderboard_str,
+            hire=hire_str,
+        )
 
         if pie_chart:
             await env.slack_client.files_upload_v2(
@@ -167,13 +166,13 @@ you managed to close a whopping *{stats.closed_today}* tickets in the last 24 ho
         if not tickets_awaiting_response:
             await env.slack_client.chat_postMessage(
                 channel=env.slack_bts_channel,
-                text=":rac_woah: _btw, every ticket is closed. well done team!_",
+                text="_btw, every ticket is closed. well done team!_",
             )
         else:
             header = await env.slack_client.chat_postMessage(
                 channel=env.slack_bts_channel,
                 text=(
-                    ":rac_shy: *tickets that aren't closed yet*\n"
+                    "*tickets that aren't closed yet*\n"
                     "i found some older tickets that might be waiting for a response from someone..."
                 ),
                 unfurl_links=False,

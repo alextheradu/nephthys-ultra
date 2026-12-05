@@ -1,0 +1,13 @@
+{% extends "web/plain.jinja" %}
+{% block title %}{{ "Repair" if repair else "Set up" }}{% endblock %}
+{% block card %}
+<h1>{{ "Repair this instance" if repair else "Set up your help bot" }}</h1>
+<p>{{ "Enter the setup password to fix Slack credentials or regain admin access." if repair else "Enter the setup password you chose when deploying." }}</p>
+<form method="post" class="stack">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  <label>Setup password
+    <input type="password" name="password" required autofocus autocomplete="current-password">
+  </label>
+  <button class="button primary wide">Continue</button>
+</form>
+{% endblock %}
