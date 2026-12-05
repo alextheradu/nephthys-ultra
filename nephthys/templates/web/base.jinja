@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf" content="{{ csrf }}">
+  <meta name="color-scheme" content="light dark">
+  <title>{% block title %}{{ title | default("Settings") }}{% endblock %} · {{ app_title }}</title>
+  <link rel="icon" href="data:,">
+  <script src="/public/web/theme.js"></script>
+  <link rel="stylesheet" href="/public/web/app.css">
+</head>
+<body class="{% block body_class %}{% endblock %}">
+{% block shell %}
+<div class="shell">
+  <aside class="sidebar" id="sidebar">
+    <a class="brand" href="/admin">{{ app_title }}</a>
+    <nav aria-label="Sections">
+      {% for href, label in nav %}
+      <a href="{{ href }}" {% if path == href or (href != "/admin" and path.startswith(href)) %}aria-current="page"{% endif %}>{{ label }}</a>
+      {% endfor %}
+    </nav>
+    <div class="sidebar-foot">
+      <a href="/lobby/api_keys">API keys</a>
+      <button type="button" class="link" id="theme-toggle">Dark mode</button>
+      <a href="/logout">Sign out</a>
+    </div>
+  </aside>
+  <div class="main">
+    <header class="topbar">
+      <button type="button" class="icon-button menu-button" id="menu-button" aria-label="Menu" aria-controls="sidebar">☰</button>
+      <div class="search">
+        <input type="search" id="settings-search" placeholder="Search settings" autocomplete="off" aria-label="Search settings">
+        <div class="search-results" id="search-results" hidden></div>
+      </div>
+      <span class="who">{{ user.username or user.slack_id }}{% if role == "admin" %} <span class="badge">admin</span>{% endif %}</span>
+    </header>
+    {% if paused %}<div class="banner warn">The bot is paused and is ignoring new messages. {% if role == "admin" %}<a href="/admin/status">Resume on the Status page</a>{% endif %}</div>{% endif %}
+    <main>
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+</div>
+{% endblock %}
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+<dialog id="confirm-dialog">
+  <form method="dialog">
+    <h2 id="confirm-title">Are you sure?</h2>
+    <p id="confirm-text"></p>
+    <div class="actions">
+      <button value="cancel" class="button">Cancel</button>
+      <button value="ok" class="button danger" id="confirm-ok">Delete</button>
+    </div>
+  </form>
+</dialog>
+{% block data %}{% endblock %}
+<script type="application/json" id="search-index">{{ search_index | tojson_safe }}</script>
+<script src="/public/web/app.js" defer></script>
+</body>
+</html>

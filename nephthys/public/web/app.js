@@ -1,0 +1,802 @@
+"use strict";
+
+// ---------------------------------------------------------------- helpers
+const $ = (selector, root = document) => root.querySelector(selector);
+const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+const csrf = () => ($('meta[name="csrf"]') || {}).content || "";
+
+function toast(message, bad = false) {
+  const box = $("#toasts");
+  if (!box) return;
+  const el = document.createElement("div");
+  el.className = "toast" + (bad ? " bad" : "");
+  el.textContent = message;
+  box.append(el);
+  setTimeout(() => el.remove(), bad ? 7000 : 3200);
+}
+
+async function post(url, data) {
+  let response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        "X-CSRF-Token": csrf(),
+      },
+      body: JSON.stringify(data || {}),
+    });
+  } catch (e) {
+    return { ok: false, error: "Could not reach the server. Check your connection." };
+  }
+  try {
+    return await response.json();
+  } catch (e) {
+    return { ok: false, error: `The server answered with an error (${response.status}).` };
+  }
+}
+
+async function getJSON(url) {
+  try {
+    const response = await fetch(url, { headers: { Accept: "application/json" } });
+    return await response.json();
+  } catch (e) {
+    return { ok: false, error: "Could not reach the server." };
+  }
+}
+
+function confirmDialog(title, text, okLabel = "Delete") {
+  const dialog = $("#confirm-dialog");
+  if (!dialog || !dialog.showModal) return Promise.resolve(window.confirm(`${title}\n\n${text}`));
+  $("#confirm-title").textContent = title;
+  $("#confirm-text").textContent = text;
+  $("#confirm-ok").textContent = okLabel;
+  dialog.returnValue = "cancel";
+  dialog.showModal();
+  return new Promise((resolve) => {
+    dialog.addEventListener("close", () => resolve(dialog.returnValue === "ok"), { once: true });
+  });
+}
+
+async function withBusy(button, work) {
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    return await work();
+  } finally {
+    button.disabled = false;
+  }
+}
+
+const jsonFrom = (id, fallback) => {
+  const el = document.getElementById(id);
+  if (!el) return fallback;
+  try {
+    return JSON.parse(el.textContent);
+  } catch (e) {
+    return fallback;
+  }
+};
+
+// ---------------------------------------------------------------- theme, menu
+(function () {
+  const toggle = $("#theme-toggle");
+  if (toggle) {
+    const isDark = () =>
+      document.documentElement.dataset.theme
+        ? document.documentElement.dataset.theme === "dark"
+        : window.matchMedia("(prefers-color-scheme: dark)").matches;
+    const label = () => (toggle.textContent = isDark() ? "Light mode" : "Dark mode");
+    label();
+    toggle.addEventListener("click", () => {
+      const next = isDark() ? "light" : "dark";
+      document.documentElement.dataset.theme = next;
+      try {
+        localStorage.setItem("theme", next);
+      } catch (e) {}
+      label();
+    });
+  }
+  const menu = $("#menu-button");
+  const sidebar = $("#sidebar");
+  if (menu && sidebar) {
+    menu.addEventListener("click", () => sidebar.classList.toggle("open"));
+    document.addEventListener("click", (e) => {
+      if (!sidebar.contains(e.target) && e.target !== menu) sidebar.classList.remove("open");
+    });
+  }
+})();
+
+// ---------------------------------------------------------------- Slack preview
+const escapeHTML = (text) =>
+  text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+const GLOBALS = jsonFrom("globals", {});
+
+// A reasonable subset of Slack's mrkdwn, enough to judge how a message reads.
+function renderSlack(source, placeholders) {
+  const known = new Set(placeholders || []);
+  let text = escapeHTML(source);
+  const stash = [];
+  const keep = (html) => {
+    stash.push(html);
+    return `\u0000${stash.length - 1}\u0000`;
+  };
+
+  text = text.replace(/```([\s\S]*?)```/g, (_, code) => keep(`<pre>${code}</pre>`));
+  text = text.replace(/`([^`\n]+)`/g, (_, code) => keep(`<code>${code}</code>`));
+
+  // Placeholders: ones backed by settings show their value, the rest a sample
+  text = text.replace(/\{([a-z_][a-z0-9_]*)\}/g, (whole, name) => {
+    if (Object.prototype.hasOwnProperty.call(GLOBALS, name)) {
+      return GLOBALS[name] === "" ? keep(`<span class="unknown" title="Not set yet">${whole}</span>`) : escapeHTML(String(GLOBALS[name]));
+    }
+    if (known.has(name) || name === "user") return keep(`<span class="ph">${whole}</span>`);
+    return keep(`<span class="unknown" title="Unknown placeholder">${whole}</span>`);
+  });
+  text = text.replace(/\(user\)/g, () => keep('<span class="ph">{user}</span>'));
+
+  // Links and mentions: <url|label>, <url>, <@U…>, <#C…>, <!here>
+  text = text.replace(/&lt;(https?:[^|&\s]+?)\|([^&]*?)&gt;/g, (_, url, label) =>
+    keep(`<a href="${url}" target="_blank" rel="noopener noreferrer">`) + label + keep("</a>")
+  );
+  text = text.replace(/&lt;(https?:[^|&\s]+?)&gt;/g, (_, url) =>
+    keep(`<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`)
+  );
+  text = text.replace(/&lt;@([A-Z0-9\u0000]+)(?:\|[^&]*)?&gt;/g, (_, id) => keep(`<span class="mention">@${id}</span>`));
+  text = text.replace(/&lt;#([A-Z0-9\u0000]+)(?:\|([^&]*))?&gt;/g, (_, id, name) =>
+    keep(`<span class="mention">#${name || id}</span>`)
+  );
+  text = text.replace(/&lt;!(here|channel|everyone)&gt;/g, (_, who) => keep(`<span class="mention">@${who}</span>`));
+
+  text = text.replace(/(^|[\s(])\*([^*\n]+)\*(?=$|[\s.,!?:;)])/gm, "$1<strong>$2</strong>");
+  text = text.replace(/(^|[\s(])_([^_\n]+)_(?=$|[\s.,!?:;)])/gm, "$1<em>$2</em>");
+  text = text.replace(/(^|[\s(])~([^~\n]+)~(?=$|[\s.,!?:;)])/gm, "$1<s>$2</s>");
+  text = text.replace(/^&gt; ?(.*)$/gm, "<blockquote>$1</blockquote>");
+
+  let previous;
+  do {
+    previous = text;
+    text = text.replace(/\u0000(\d+)\u0000/g, (_, i) => stash[Number(i)]);
+  } while (text !== previous);
+  return text;
+}
+
+function wireMessageEditor(root) {
+  const input = $("[data-input]", root);
+  const preview = $("[data-preview]", root);
+  if (!input || !preview) return;
+  const chips = $$("[data-insert]", root).map((c) => c.dataset.insert.slice(1, -1));
+  const update = () => {
+    preview.innerHTML = renderSlack(input.value, chips);
+  };
+  input.addEventListener("input", update);
+  update();
+
+  root.addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-insert]");
+    if (chip) {
+      const start = input.selectionStart ?? input.value.length;
+      const end = input.selectionEnd ?? input.value.length;
+      input.setRangeText(chip.dataset.insert, start, end, "end");
+      input.focus();
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    const more = e.target.closest("[data-more-chips]");
+    if (more) {
+      for (const name of Object.keys(GLOBALS)) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "chip";
+        button.dataset.insert = `{${name}}`;
+        button.textContent = `{${name}}`;
+        more.before(button);
+      }
+      more.remove();
+    }
+  });
+}
+$$(".type-message").forEach(wireMessageEditor);
+
+// ---------------------------------------------------------------- settings forms
+(function () {
+  const fields = $$(".field[data-key]");
+  const bar = $("#save-bar");
+  if (!fields.length || !bar) return;
+
+  const inputOf = (field) => $("[data-input]", field);
+  const valueOf = (field) => {
+    const input = inputOf(field);
+    if (field.dataset.type === "bool") return input.checked;
+    return input.value;
+  };
+  const setValue = (field, value) => {
+    const input = inputOf(field);
+    if (field.dataset.type === "bool") input.checked = Boolean(value);
+    else input.value = value == null ? "" : value;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  const initial = new Map(fields.map((f) => [f.dataset.key, valueOf(f)]));
+  const cleared = new Set();
+
+  const dirtyFields = () =>
+    fields.filter((f) => valueOf(f) !== initial.get(f.dataset.key) || cleared.has(f.dataset.key));
+
+  function refresh() {
+    const dirty = dirtyFields();
+    fields.forEach((f) => f.classList.toggle("changed", dirty.includes(f)));
+    bar.hidden = dirty.length === 0;
+    $("#save-count").textContent =
+      dirty.length === 1 ? "1 unsaved change" : `${dirty.length} unsaved changes`;
+    // Dim settings whose switch is off
+    for (const field of fields) {
+      const parent = field.dataset.depends;
+      if (!parent) continue;
+      const parentField = fields.find((f) => f.dataset.key === parent);
+      if (parentField) field.classList.toggle("dim", !valueOf(parentField));
+    }
+  }
+
+  function showErrors(errors) {
+    for (const field of fields) {
+      const slot = $("[data-error]", field);
+      const message = errors[field.dataset.key];
+      slot.hidden = !message;
+      slot.textContent = message || "";
+      inputOf(field).setAttribute("aria-invalid", message ? "true" : "false");
+      if (message && field.closest("details")) field.closest("details").open = true;
+    }
+    const first = fields.find((f) => errors[f.dataset.key]);
+    if (first) first.scrollIntoView({ block: "center", behavior: "smooth" });
+  }
+
+  async function save(button) {
+    const dirty = dirtyFields();
+    const values = {};
+    for (const field of dirty) {
+      const key = field.dataset.key;
+      if (cleared.has(key)) continue;
+      let value = valueOf(field);
+      if (field.dataset.type === "secret" && value === "") continue;
+      if (field.dataset.type === "channel") {
+        const match = value.match(/\b([CG][A-Z0-9]{6,})\b/);
+        if (match) value = match[1];
+      }
+      values[key] = value;
+    }
+    await withBusy(button, async () => {
+      const result = await post("/admin/save", { values, clear: Array.from(cleared) });
+      if (!result.ok) {
+        showErrors(result.errors || {});
+        toast(result.error || "Could not save.", true);
+        return;
+      }
+      showErrors({});
+      // Secrets and cleared values change what the page should show: reload for those
+      if (cleared.size || dirty.some((f) => f.dataset.type === "secret")) {
+        sessionStorage.setItem("toast", "Saved.");
+        window.removeEventListener("beforeunload", warn);
+        location.reload();
+        return;
+      }
+      for (const field of dirty) {
+        if (field.dataset.type === "channel" && values[field.dataset.key] !== undefined) {
+          inputOf(field).value = values[field.dataset.key];
+        }
+        initial.set(field.dataset.key, valueOf(field));
+        const reset = $("[data-reset]", field);
+        if (reset) reset.hidden = false;
+      }
+      refresh();
+      toast("Saved. Changes are live.");
+    });
+  }
+
+  const warn = (e) => {
+    if (dirtyFields().length) {
+      e.preventDefault();
+      e.returnValue = "";
+    }
+  };
+  window.addEventListener("beforeunload", warn);
+
+  document.addEventListener("input", (e) => {
+    if (e.target.closest(".field[data-key]")) refresh();
+  });
+  document.addEventListener("change", (e) => {
+    if (e.target.closest(".field[data-key]")) refresh();
+  });
+  $("#save").addEventListener("click", (e) => save(e.currentTarget));
+  $("#discard").addEventListener("click", () => {
+    cleared.clear();
+    fields.forEach((f) => setValue(f, initial.get(f.dataset.key)));
+    showErrors({});
+    refresh();
+  });
+  document.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "s" && !bar.hidden) {
+      e.preventDefault();
+      save($("#save"));
+    }
+  });
+
+  document.addEventListener("click", async (e) => {
+    const reset = e.target.closest("[data-reset]");
+    if (reset) {
+      const field = reset.closest(".field");
+      const sure = await confirmDialog(
+        "Reset to default?",
+        `"${field.dataset.label}" goes back to its original value straight away.`,
+        "Reset"
+      );
+      if (!sure) return;
+      const result = await post("/admin/reset", { keys: [field.dataset.key] });
+      if (!result.ok) return toast(result.error || "Could not reset.", true);
+      const value = result.values[field.dataset.key];
+      setValue(field, field.dataset.type === "json" && value && typeof value === "object" ? "" : value);
+      initial.set(field.dataset.key, valueOf(field));
+      reset.hidden = true;
+      refresh();
+      toast("Reset to default.");
+    }
+    const clear = e.target.closest("[data-clear]");
+    if (clear) {
+      const field = clear.closest(".field");
+      cleared.add(field.dataset.key);
+      inputOf(field).value = "";
+      inputOf(field).placeholder = "Will be removed when you save";
+      clear.hidden = true;
+      refresh();
+    }
+    const test = e.target.closest("[data-test]");
+    if (test) {
+      const field = test.closest(".field");
+      await withBusy(test, async () => {
+        const result = await post("/admin/test-message", { text: valueOf(field) });
+        toast(result.ok ? "Sent. Check your DMs from the bot." : result.error, !result.ok);
+      });
+    }
+  });
+
+  refresh();
+})();
+
+// A toast carried across a reload
+(function () {
+  try {
+    const message = sessionStorage.getItem("toast");
+    if (message) {
+      sessionStorage.removeItem("toast");
+      toast(message);
+    }
+  } catch (e) {}
+  if (location.search.includes("imported=1")) toast("Import finished.");
+})();
+
+// Jump to and highlight the setting named in the URL (from search)
+(function () {
+  const highlight = () => {
+    if (!location.hash.startsWith("#f-")) return;
+    const field = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    if (!field) return;
+    if (field.closest("details")) field.closest("details").open = true;
+    field.scrollIntoView({ block: "center" });
+    field.classList.remove("found");
+    void field.offsetWidth;
+    field.classList.add("found");
+  };
+  window.addEventListener("hashchange", highlight);
+  highlight();
+})();
+
+// ---------------------------------------------------------------- pickers
+(function () {
+  const pickers = $$("[data-picker]");
+  if (!pickers.length) return;
+  const timers = new WeakMap();
+
+  async function describe(input) {
+    const label = $("[data-picker-name]", input.closest(".picker"));
+    if (!label) return;
+    const match = input.value.match(/\b([A-Z][A-Z0-9]{6,})\b/);
+    label.classList.remove("bad");
+    if (!match) {
+      label.textContent = input.value.trim() ? "Not a Slack ID" : "";
+      label.classList.toggle("bad", Boolean(input.value.trim()));
+      return;
+    }
+    label.textContent = "…";
+    const result = await getJSON(
+      `/admin/api/lookup?type=${input.dataset.picker}&id=${encodeURIComponent(match[1])}`
+    );
+    label.textContent = result.ok ? result.name : result.error || "Not found";
+    label.classList.toggle("bad", !result.ok);
+  }
+
+  for (const input of pickers) {
+    describe(input);
+    input.addEventListener("input", () => {
+      clearTimeout(timers.get(input));
+      timers.set(input, setTimeout(() => describe(input), 400));
+    });
+  }
+
+  const loaded = new Set();
+  document.addEventListener("focusin", async (e) => {
+    const kind = e.target.dataset && e.target.dataset.picker;
+    if (!kind || loaded.has(kind)) return;
+    loaded.add(kind);
+    const list = document.getElementById(`picker-${kind}`);
+    const result = await getJSON(`/admin/api/suggest?type=${kind}`);
+    if (!list || !result.ok) return;
+    for (const item of result.items) {
+      const option = document.createElement("option");
+      option.value = item.id;
+      option.label = item.name;
+      list.append(option);
+    }
+  });
+})();
+
+// ---------------------------------------------------------------- settings search
+(function () {
+  const input = $("#settings-search");
+  const results = $("#search-results");
+  const index = jsonFrom("search-index", []);
+  if (!input || !results) return;
+  let active = -1;
+
+  function show() {
+    const query = input.value.trim().toLowerCase();
+    results.replaceChildren();
+    active = -1;
+    if (!query) {
+      results.hidden = true;
+      return;
+    }
+    const words = query.split(/\s+/);
+    const hits = index
+      .filter((item) => {
+        const haystack = `${item.label} ${item.where} ${item.help}`.toLowerCase();
+        return words.every((w) => haystack.includes(w));
+      })
+      .slice(0, 12);
+    if (!hits.length) {
+      const none = document.createElement("div");
+      none.className = "none";
+      none.textContent = "No setting matches that.";
+      results.append(none);
+    }
+    for (const hit of hits) {
+      const link = document.createElement("a");
+      link.href = hit.url;
+      link.textContent = hit.label;
+      const where = document.createElement("small");
+      where.textContent = hit.where;
+      link.append(where);
+      results.append(link);
+    }
+    results.hidden = false;
+  }
+
+  input.addEventListener("input", show);
+  input.addEventListener("focus", show);
+  input.addEventListener("keydown", (e) => {
+    const links = $$("a", results);
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!links.length) return;
+      active = (active + (e.key === "ArrowDown" ? 1 : -1) + links.length) % links.length;
+      links.forEach((l, i) => l.classList.toggle("active", i === active));
+      links[active].scrollIntoView({ block: "nearest" });
+    } else if (e.key === "Enter") {
+      const target = links[active] || links[0];
+      if (target) location.href = target.href;
+    } else if (e.key === "Escape") {
+      results.hidden = true;
+      input.blur();
+    }
+  });
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest(".search")) results.hidden = true;
+    else if (e.target.closest(".search-results a")) results.hidden = true;
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "/" && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) {
+      e.preventDefault();
+      input.focus();
+    }
+  });
+})();
+
+// ---------------------------------------------------------------- simple buttons
+document.addEventListener("click", async (e) => {
+  const poster = e.target.closest("[data-post]");
+  if (poster) {
+    await withBusy(poster, async () => {
+      let body = {};
+      try {
+        body = poster.dataset.body ? JSON.parse(poster.dataset.body) : {};
+      } catch (err) {}
+      const result = await post(poster.dataset.post, body);
+      if (!result.ok) return toast(result.error || "That did not work.", true);
+      if (poster.dataset.reload !== undefined) {
+        sessionStorage.setItem("toast", poster.dataset.done || "Done.");
+        location.reload();
+      } else {
+        toast(poster.dataset.done || "Done.");
+      }
+    });
+  }
+
+  const saver = e.target.closest("[data-save]");
+  if (saver) {
+    await withBusy(saver, async () => {
+      const result = await post("/admin/save", { values: JSON.parse(saver.dataset.save) });
+      if (!result.ok) return toast(result.error || "Could not save.", true);
+      sessionStorage.setItem("toast", saver.dataset.done || "Saved.");
+      location.reload();
+    });
+  }
+
+  const copy = e.target.closest("[data-copy]");
+  if (copy) {
+    const source = $(copy.dataset.copy);
+    try {
+      await navigator.clipboard.writeText(source.textContent);
+      copy.textContent = "Copied";
+      setTimeout(() => (copy.textContent = "Copy"), 1500);
+    } catch (err) {
+      const range = document.createRange();
+      range.selectNodeContents(source);
+      const selection = getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      toast("Press Ctrl+C or ⌘C to copy.");
+    }
+  }
+
+  const close = e.target.closest("[data-close]");
+  if (close) close.closest("dialog").close();
+
+  const rollback = e.target.closest("[data-rollback]");
+  if (rollback) {
+    const sure = await confirmDialog(
+      "Roll back this change?",
+      "The setting goes back to its Before value straight away.",
+      "Roll back"
+    );
+    if (!sure) return;
+    const result = await post("/admin/history/rollback", { id: Number(rollback.dataset.rollback) });
+    if (!result.ok) return toast(result.error, true);
+    sessionStorage.setItem("toast", "Rolled back.");
+    location.reload();
+  }
+
+  const role = e.target.closest("[data-role]");
+  if (role) {
+    const makeAdmin = role.dataset.role === "1";
+    if (!makeAdmin) {
+      const sure = await confirmDialog(
+        "Remove admin?",
+        "They keep helper access if they are in the team channel.",
+        "Remove admin"
+      );
+      if (!sure) return;
+    }
+    const result = await post("/admin/users/role", { slack_id: role.dataset.slackId, admin: makeAdmin });
+    if (!result.ok) return toast(result.error, true);
+    sessionStorage.setItem("toast", makeAdmin ? "Made admin." : "Admin removed.");
+    location.reload();
+  }
+
+  const deleteKey = e.target.closest("[data-delete-key]");
+  if (deleteKey) {
+    const sure = await confirmDialog(
+      "Delete this API key?",
+      `"${deleteKey.dataset.keyLabel}" stops working straight away.`
+    );
+    if (!sure) return;
+    const response = await fetch(`/lobby/api_keys/${deleteKey.dataset.deleteKey}`, { method: "DELETE" });
+    if (response.ok) location.reload();
+    else toast("Could not delete the key.", true);
+  }
+});
+
+(function () {
+  const form = $("#promote-form");
+  if (!form) return;
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const result = await post("/admin/users/role", { slack_id: form.slack_id.value.trim(), admin: true });
+    if (!result.ok) return toast(result.error, true);
+    sessionStorage.setItem("toast", "Made admin.");
+    location.reload();
+  });
+})();
+
+// Checkboxes that reveal another control (export passphrase)
+for (const box of $$("[data-reveals]")) {
+  const target = $(box.dataset.reveals);
+  const sync = () => {
+    target.hidden = !box.checked;
+    const input = $("input", target);
+    if (input) input.required = box.checked;
+  };
+  box.addEventListener("change", sync);
+  sync();
+}
+
+// Log times in the reader's timezone
+for (const el of $$("[data-epoch]")) {
+  const when = new Date(Number(el.dataset.epoch) * 1000);
+  el.textContent = `${when.toLocaleTimeString()} ${el.textContent}`;
+}
+
+// ---------------------------------------------------------------- dialogs with forms
+function showFormErrors(form, errors) {
+  for (const slot of $$("[data-error-for]", form)) {
+    const message = (errors || {})[slot.dataset.errorFor];
+    slot.hidden = !message;
+    slot.textContent = message || "";
+  }
+}
+
+// Macros
+(function () {
+  const dialog = $("#macro-dialog");
+  const form = $("#macro-form");
+  const list = $("#macro-list");
+  if (!dialog || !form) return;
+  let editing = null;
+
+  function open(macro) {
+    editing = macro ? macro.id : null;
+    $("#macro-dialog-title").textContent = macro ? `Edit ?${macro.name}` : "Add a macro";
+    form.name.value = macro ? macro.name : "";
+    form.aliases.value = macro ? macro.aliases : "";
+    form.message.value = macro ? macro.message : "";
+    form.resolve_ticket.checked = macro ? macro.resolve_ticket : true;
+    form.can_run_on_closed.checked = macro ? macro.can_run_on_closed : false;
+    form.post_as_helper.checked = macro ? macro.post_as_helper : false;
+    form.enabled.checked = macro ? macro.enabled : true;
+    $("[data-macro-delete]", form).hidden = !macro;
+    showFormErrors(form, {});
+    form.message.dispatchEvent(new Event("input", { bubbles: true }));
+    dialog.showModal();
+    (macro ? form.message : form.name).focus();
+  }
+
+  document.addEventListener("click", async (e) => {
+    if (e.target.closest("[data-macro-new]")) open(null);
+    const edit = e.target.closest("[data-macro-edit]");
+    if (edit) open(JSON.parse(edit.closest("[data-macro]").dataset.macro));
+    if (e.target.closest("[data-macro-delete]") && editing !== null) {
+      dialog.close();
+      const sure = await confirmDialog("Delete this macro?", `?${form.name.value} stops working straight away.`);
+      if (!sure) return dialog.showModal();
+      const result = await post("/admin/macros/delete", { id: editing });
+      if (!result.ok) return toast(result.error, true);
+      sessionStorage.setItem("toast", "Macro deleted.");
+      location.reload();
+    }
+  });
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const result = await post("/admin/macros/save", {
+      id: editing,
+      name: form.name.value,
+      aliases: form.aliases.value,
+      message: form.message.value,
+      resolve_ticket: form.resolve_ticket.checked,
+      can_run_on_closed: form.can_run_on_closed.checked,
+      post_as_helper: form.post_as_helper.checked,
+      enabled: form.enabled.checked,
+    });
+    if (!result.ok) {
+      showFormErrors(form, result.errors);
+      if (!result.errors) toast(result.error, true);
+      return;
+    }
+    sessionStorage.setItem("toast", "Macro saved.");
+    location.reload();
+  });
+
+  // Drag to reorder
+  if (!list) return;
+  let dragged = null;
+  list.addEventListener("dragstart", (e) => {
+    dragged = e.target.closest(".item[data-id]");
+    if (dragged) {
+      dragged.classList.add("dragging");
+      e.dataTransfer.effectAllowed = "move";
+    }
+  });
+  list.addEventListener("dragover", (e) => {
+    const over = e.target.closest(".item[data-id]");
+    if (!dragged || !over || over === dragged) return;
+    e.preventDefault();
+    const after = e.clientY > over.getBoundingClientRect().top + over.offsetHeight / 2;
+    over[after ? "after" : "before"](dragged);
+  });
+  list.addEventListener("dragend", async () => {
+    if (!dragged) return;
+    dragged.classList.remove("dragging");
+    dragged = null;
+    const order = $$(".item[data-id]", list).map((item) => Number(item.dataset.id));
+    const result = await post("/admin/macros/reorder", { order });
+    toast(result.ok ? "Order saved." : result.error, !result.ok);
+  });
+})();
+
+// Tags
+(function () {
+  const dialog = $("#tag-dialog");
+  const form = $("#tag-form");
+  if (!dialog || !form) return;
+  let editing = null;
+  let kind = "team";
+
+  function open(tag, newKind) {
+    kind = tag ? tag.kind : newKind;
+    editing = tag ? tag.id : null;
+    $("#tag-dialog-title").textContent =
+      (tag ? "Edit " : "Add a ") + (kind === "team" ? "team tag" : "category");
+    form.name.value = tag ? tag.name : "";
+    form.slug.value = tag && tag.slug ? tag.slug : "";
+    form.description.value = tag && tag.description ? tag.description : "";
+    for (const el of $$("[data-category-only]", form)) el.hidden = kind !== "category";
+    form.slug.required = kind === "category";
+    $("[data-tag-delete]", form).hidden = !tag;
+    showFormErrors(form, {});
+    dialog.showModal();
+    form.name.focus();
+  }
+
+  form.name.addEventListener("input", () => {
+    if (kind === "category" && editing === null) {
+      form.slug.value = form.name.value.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+    }
+  });
+
+  document.addEventListener("click", async (e) => {
+    const add = e.target.closest("[data-tag-new]");
+    if (add) open(null, add.dataset.tagNew);
+    const edit = e.target.closest("[data-tag-edit]");
+    if (edit) open(JSON.parse(edit.closest("[data-tag]").dataset.tag));
+    if (e.target.closest("[data-tag-delete]") && editing !== null) {
+      dialog.close();
+      const sure = await confirmDialog(
+        "Delete this tag?",
+        kind === "team"
+          ? "It is removed from every ticket and its subscribers stop getting DMs."
+          : "Tickets with this category lose it."
+      );
+      if (!sure) return dialog.showModal();
+      const result = await post("/admin/tags/delete", { kind, id: editing });
+      if (!result.ok) return toast(result.error, true);
+      sessionStorage.setItem("toast", "Tag deleted.");
+      location.reload();
+    }
+  });
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const result = await post("/admin/tags/save", {
+      kind,
+      id: editing,
+      name: form.name.value,
+      slug: form.slug.value,
+      description: form.description.value,
+    });
+    if (!result.ok) {
+      showFormErrors(form, result.errors);
+      if (!result.errors) toast(result.error, true);
+      return;
+    }
+    sessionStorage.setItem("toast", "Tag saved.");
+    location.reload();
+  });
+})();

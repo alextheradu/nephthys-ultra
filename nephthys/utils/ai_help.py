@@ -18,31 +18,14 @@ from openai.types.chat import ChatCompletionToolParam
 from slack_sdk.errors import SlackApiError
 from slack_sdk.web.async_client import AsyncWebClient
 
+from nephthys.config.store import settings
 from nephthys.utils import faq
 from nephthys.utils.ai import ai_client
 from nephthys.utils.ai import provider_routing
 from nephthys.utils.env import env
 
-WORKSPACE_URL = "https://hackclub.slack.com"
 MAX_TOOL_ROUNDS = 8
 MAX_OUTPUT_TOKENS = 1500
-
-HELP_CHANNELS = """\
-Identity (ID verification, Hack Club Auth): <#C092833JXKK>
-YSWS organizing (organizing or drafting events): <#C0A4GF56ZRD>
-Hackatime (tracking coding time): <#C0AFG0XGGMP> (for fraud see Fraud Department)
-HCB: <#CN523HLKW> (for grant support use your event's own help channel)
-Nest (Hack Club run server): <#C097AL5AUH0>
-Lapse (tracking time by recording your screen): <#C09NVLWU61E>
-Hack Club AI (free AI/LLM models): <#C0BDLT68ENN>
-Hackathon organization help (independent hackathons): <#C03QSGGCJN7>
-Clubs (running your own clubs): <#C02PA5G01ND>
-Hack Club CDN (file hosting): DM @nora
-Fire Department (moderation): to report content message {{U07K4TS9HQE|fire department}}; general questions <#C0707TCFG7J>
-Hack Club Minecraft server: <#CD1JSG9UK> (moderation concerns: ping the @minecraft-admins group)
-Code related questions: <#C0EA9S0A0>
-Hack Club Spaces (online IDE): <#C08D0UDBSLX>
-Fraud Department (investigates Hackatime activity): if your account was flagged see https://fraud.land and message {{U091HC53CE8|fraud squad}}"""
 
 SYSTEM_PROMPT = """You are the help bot answering a member's question in a help-ticket thread. A human helper reviews every ticket afterwards, so be genuinely useful but never guess. Today is {TODAY}.
 
@@ -64,7 +47,7 @@ Help channels:
 FAQ:
 {FAQ}
 
-Helper macros (canned replies helpers send; these are configured for THIS program only, and some like ?shipwrights apply only to programs with project shipping or certification, so only reference a macro when it fits the question):
+Helper macros (canned replies helpers send; only reference a macro when it fits the question):
 {MACROS}
 """
 
@@ -272,7 +255,7 @@ class _Run:
                 "author": (f"{{{{{m['user']}|user}}}}" if m.get("user") else "unknown"),
                 "date": _date(m.get("ts")),
                 "text": (m.get("text") or "")[:600],
-                "permalink": f"{WORKSPACE_URL}/archives/{channel_id}/p{m['ts'].replace('.', '')}?thread_ts={thread_ts}",
+                "permalink": f"{env.workspace_url}/archives/{channel_id}/p{m['ts'].replace('.', '')}?thread_ts={thread_ts}",
             }
             for m in res.get("messages", [])
         ]
@@ -297,7 +280,7 @@ class _Run:
             name, is_bot = _user_cache.get(uid, (m[2] or "user", False))
             if is_bot:
                 return f"<@{uid}>"
-            return f"<{WORKSPACE_URL}/team/{uid}|@{name}>"
+            return f"<{env.workspace_url}/team/{uid}|@{name}>"
 
         text = re.sub(USER_TOKEN, user_sub, text)
         text = re.sub(
@@ -335,10 +318,11 @@ class _Run:
 
 
 def help_channels() -> str:
+    directory = settings.get("prompt.ask_ai_directory") or "(none listed)"
     events = ", ".join(f"{e.name} <#{e.channel_id}>" for e in faq.event_channels())
     if not events:
-        return HELP_CHANNELS
-    return f"{HELP_CHANNELS}\nProgram / event help channels: {events}"
+        return directory
+    return f"{directory}\nProgram / event help channels: {events}"
 
 
 def faq_knowledge() -> str:
@@ -356,14 +340,13 @@ async def macro_knowledge() -> str:
     from nephthys.macros import macros
     from nephthys.macros.types import ReplyMacro
 
-    entries = [("hackatime", env.transcript.hackatime_macro)]
-    entries += [
+    entries = [
         (m.name, m.message)
         for m in macros
         if isinstance(m, ReplyMacro) and getattr(m, "message", None)
     ]
     custom = await MacroTable.select(MacroTable.name, MacroTable.message).where(
-        MacroTable.program == env.program
+        MacroTable.enabled.eq(True)
     )
     entries += [(m["name"], m["message"]) for m in custom]
     lines = [
@@ -398,7 +381,12 @@ async def answer(channel: str, thread_ts: str) -> str:
             .replace("{HELP_CHANNEL}", env.slack_help_channel)
             .replace("{HELP_CHANNELS}", help_channels())
             .replace("{FAQ}", faq_knowledge())
-            .replace("{MACROS}", await macro_knowledge()),
+            .replace("{MACROS}", await macro_knowledge())
+            + (
+                "\nMore instructions:\n" + settings.get("prompt.ask_ai_extra")
+                if settings.get("prompt.ask_ai_extra")
+                else ""
+            ),
         },
         {
             "role": "user",

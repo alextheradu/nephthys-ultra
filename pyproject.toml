@@ -8,8 +8,8 @@ dependencies = [
     "aiohttp>=3.14.3",
     "apscheduler>=3.10.4",
     "astral>=3.2",
-    "authlib>=1.8.0",
     "blockkit>=2.1.2",
+    "cryptography>=44",
     "itsdangerous>=2.2.0",
     "matplotlib>=3.10.3",
     "numpy>=2.3.1",
@@ -39,7 +39,12 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [dependency-groups]
-dev = ["pre-commit>=4.1.0", "pyright>=1.1.414", "types-authlib>=1.8.0.20260911"]
+dev = [
+    "pre-commit>=4.1.0",
+    "pyright>=1.1.414",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+]
 
 [tool.pyright]
 venvPath = "."
@@ -55,3 +60,9 @@ ignore = ["LOG015"]
 [tool.ruff.lint.isort]
 force-single-line = true
 order-by-type = false
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+markers = ["db: needs a Postgres database (set TEST_DATABASE_URL)"]

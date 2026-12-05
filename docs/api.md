@@ -1,6 +1,6 @@
 # Nephthys API docs
 
-There is no proper API documentation (apart from [the code](https://github.com/aoishik/nephthys-plus/blob/main/nephthys/utils/starlette.py)) yet, but
+There is no proper API documentation (apart from [the code](../nephthys/utils/starlette.py)) yet, but
 here's some explanation of the important routes.
 
 All routes respond with JSON.
@@ -146,7 +146,7 @@ Authorization: Bearer sk_neph_123abcde...
 
 API keys are available only to Hack Clubbers who have a Hack Club Slack account (including alumni) and allow access to Slack message contents.
 
-API keys can be created by signing in (with HCA) to the "Lobby", a web interface that can be accessed in a browser at `/lobby` (e.g. <https://stardance.nephthys.hackclub.com/lobby>) - follow the steps to create one or more API keys.
+API keys can be created by signing in with Slack to the "Lobby", a web interface that can be accessed in a browser at `/lobby` on the bot's own address - follow the steps to create one or more API keys.
 
 Each Nephthys instance is independent, so an API key created for `flavortown.nephthys.hackclub.com` _won't_ work for `stardance.nephthys.hackclub.com` (for example).
 

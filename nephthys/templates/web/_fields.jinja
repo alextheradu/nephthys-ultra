@@ -1,0 +1,85 @@
+{% macro field(f) %}
+<div class="field type-{{ f.type }}" id="f-{{ f.key }}" data-key="{{ f.key }}" data-type="{{ f.type }}"
+     {% if f.depends_on %}data-depends="{{ f.depends_on }}"{% endif %} data-label="{{ f.label }}">
+  {% if f.type == "bool" %}
+  <label class="switch-row">
+    <input type="checkbox" class="switch" data-input {% if f.value %}checked{% endif %}>
+    <span class="label">{{ f.label }}</span>
+  </label>
+  {% else %}
+  <label class="label" for="i-{{ f.key }}">{{ f.label }}</label>
+  {% endif %}
+  {% if f.help %}<p class="help">{{ f.help }}</p>{% endif %}
+  {% if f.broken %}<p class="field-error">This secret could not be decrypted and must be entered again.</p>{% endif %}
+
+  {% if f.type == "bool" %}
+  {# the switch above is the control #}
+  {% elif f.type in ("int", "float") %}
+  <input id="i-{{ f.key }}" type="number" data-input value="{{ f.value }}" class="narrow"
+         {% if f.minimum is not none %}min="{{ f.minimum }}"{% endif %} {% if f.maximum is not none %}max="{{ f.maximum }}"{% endif %}
+         step="{{ 'any' if f.type == 'float' else 1 }}">
+  {% elif f.type == "choice" %}
+  <select id="i-{{ f.key }}" data-input>
+    {% for c in f.choices %}<option value="{{ c }}" {% if c == f.value %}selected{% endif %}>{{ c }}</option>{% endfor %}
+  </select>
+  {% elif f.type == "secret" %}
+  <div class="row">
+    <input id="i-{{ f.key }}" type="password" data-input autocomplete="off"
+           placeholder="{{ ('Set, ' ~ f.hint ~ '. Type to replace.') if f.hint else ('Set. Type to replace.' if f.is_set else 'Not set') }}">
+    {% if f.is_set %}<button type="button" class="button small" data-clear>Remove</button>{% endif %}
+  </div>
+  {% elif f.type in ("channel", "user") %}
+  <div class="row picker">
+    <input id="i-{{ f.key }}" type="text" data-input data-picker="{{ f.type }}" value="{{ f.value }}"
+           placeholder="{{ 'C0123456789 or a channel link' if f.type == 'channel' else 'U0123456789' }}" list="picker-{{ f.type }}" autocomplete="off">
+    <span class="picker-name" data-picker-name></span>
+  </div>
+  {% elif f.type == "message" %}
+  <div class="message-editor">
+    <div class="editor-pane">
+      <textarea id="i-{{ f.key }}" data-input rows="{{ [3, (f.value.count('\n') + 2)] | max }}" spellcheck="true">{{ f.value }}</textarea>
+      <div class="chips">
+        {% for p in f.placeholders %}<button type="button" class="chip" data-insert="{{ '{' ~ p ~ '}' }}" title="Filled in when the message is sent">{{ "{" ~ p ~ "}" }}</button>{% endfor %}
+        <button type="button" class="chip more" data-more-chips>more…</button>
+      </div>
+    </div>
+    <div class="preview" data-preview aria-label="Preview"></div>
+  </div>
+  <div class="row field-actions">
+    <button type="button" class="button small" data-test>Send test to me</button>
+  </div>
+  {% elif f.type in ("text", "json") %}
+  <textarea id="i-{{ f.key }}" data-input rows="{{ 8 if f.type == 'json' else [4, (f.value | length) // 90 + 2] | max }}" class="{{ 'mono' if f.type == 'json' else '' }}" spellcheck="{{ 'false' if f.type == 'json' else 'true' }}">{{ f.value }}</textarea>
+  {% else %}
+  <input id="i-{{ f.key }}" type="{{ 'url' if f.type == 'url' else 'text' }}" data-input value="{{ f.value }}">
+  {% endif %}
+
+  <p class="field-error" data-error hidden></p>
+  {% if f.type != "secret" %}
+  <button type="button" class="link reset" data-reset {% if f.is_default %}hidden{% endif %}>Reset to default</button>
+  {% endif %}
+</div>
+{% endmacro %}
+
+{% macro sections_form(sections) %}
+{% for s in sections %}
+<section class="settings-section" id="s-{{ s.id }}">
+  <h2>{{ s.title }}</h2>
+  {% if s.description %}<p class="section-intro">{{ s.description }}</p>{% endif %}
+  {% for f in s.fields %}{{ field(f) }}{% endfor %}
+  {% if s.advanced %}
+  <details class="advanced">
+    <summary>Advanced</summary>
+    {% for f in s.advanced %}{{ field(f) }}{% endfor %}
+  </details>
+  {% endif %}
+</section>
+{% endfor %}
+<div class="save-bar" id="save-bar" hidden>
+  <span id="save-count">Unsaved changes</span>
+  <button type="button" class="button" id="discard">Discard</button>
+  <button type="button" class="button primary" id="save">Save</button>
+</div>
+<datalist id="picker-channel"></datalist>
+<datalist id="picker-user"></datalist>
+{% endmacro %}

@@ -1,0 +1,92 @@
+# Hack Club Orchard template for Nephthys.
+#
+# Creates the database, the bot and its public address in one go. Nothing has
+# to be typed in as an environment variable: after deploying, open the domain
+# and follow the setup wizard.
+apiVersion: leaf/v1
+kind: Template
+
+metadata:
+  name: nephthys
+  displayName: Nephthys
+  description: Slack help-channel bot, configured entirely from its own web UI. Postgres included.
+  icon: message-square
+  version: "1.0.0"
+  category: community
+  tags: ["slack", "support", "bot", "hack club"]
+
+parameters:
+  - name: appName
+    displayName: App name
+    description: Used to name the deployment and its database.
+    type: string
+    default: nephthys
+    required: true
+    validation:
+      pattern: "^[a-z][a-z0-9-]{1,58}[a-z0-9]$"
+      message: Lowercase letters, numbers and hyphens, 3-60 characters
+
+  - name: domain
+    displayName: Domain
+    description: Where the bot's web UI and Slack request URL will live.
+    type: string
+    required: true
+    placeholder: "help.example.hackclub.app"
+
+  - name: setupPassword
+    displayName: Setup password
+    description: You type this once when you first open the bot's web UI, and again if you ever need the repair page. Keep it somewhere safe.
+    type: secret
+    required: true
+    validation:
+      min: 12
+
+  - name: secretKey
+    displayName: Secret key
+    description: Encrypts the Slack tokens in the database and signs sessions. Leave empty to generate one. Never change it later.
+    type: secret
+    validation:
+      min: 32
+
+  - name: image
+    displayName: Docker image
+    description: Leave as it is unless you run a fork.
+    type: string
+    default: "ghcr.io/alextheradu/nephthys-ultra:latest"
+    required: true
+
+resources:
+  - name: db
+    type: database
+    config:
+      name: "{{ params.appName }}-db"
+
+  - name: app
+    type: deployment
+    config:
+      name: "{{ params.appName }}"
+      image: "{{ params.image }}"
+      # One replica only: the bot runs scheduled jobs and keeps settings in memory
+      replicas: 1
+      ports:
+        - name: http
+          containerPort: 3000
+          servicePort: 3000
+          protocol: TCP
+      env:
+        - key: DATABASE_URL
+          value: "{{ resources.db.connectionString }}"
+        - key: SECRET_KEY
+          value: "{{ params.secretKey }}"
+        - key: SETUP_PASSWORD
+          value: "{{ params.setupPassword }}"
+
+  - name: web
+    type: ingress
+    config:
+      host: "{{ params.domain }}"
+      tlsEnabled: true
+      routes:
+        - path: /
+          serviceName: "{{ resources.app.serviceName }}"
+          servicePort: 3000

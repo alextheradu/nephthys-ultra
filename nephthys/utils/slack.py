@@ -10,9 +10,11 @@ from blockkit import PlainTextInput
 from blockkit import Section
 from blockkit import StaticSelect
 from slack_bolt.async_app import AsyncApp
+from slack_bolt.authorization import AuthorizeResult
 from slack_bolt.context.ack.async_ack import AsyncAck
 from slack_sdk.web.async_client import AsyncWebClient
 
+from nephthys.actions import message_shortcuts
 from nephthys.actions.ask_ai import ask_ai
 from nephthys.actions.assign_category_tag import assign_category_tag_callback
 from nephthys.actions.assign_team_tag import assign_team_tag_callback
@@ -29,6 +31,7 @@ from nephthys.actions.manage_macros import open_edit_macro_modal
 from nephthys.actions.reopen import reopen
 from nephthys.actions.resolve import resolve
 from nephthys.actions.tag_subscribe import tag_subscribe_callback
+from nephthys.config.store import settings
 from nephthys.database.enums import FeedbackRating
 from nephthys.database.tables import Feedback
 from nephthys.database.tables import Ticket
@@ -48,7 +51,43 @@ from nephthys.utils.env import env
 from nephthys.utils.performance import perf_timer
 from nephthys.views.home import AppHomeView
 
-app = AsyncApp(token=env.slack_bot_token, signing_secret=env.slack_signing_secret)
+_auth_cache: dict[str, AuthorizeResult] = {}
+
+
+async def authorize(**kwargs: Any) -> AuthorizeResult | None:
+    """Tells Bolt which bot token to use, read from settings on every request
+    so that changing the token in the web UI takes effect without a restart."""
+    token = settings.get("slack.bot_token")
+    if not token:
+        return None
+    if token not in _auth_cache:
+        response = await AsyncWebClient(token=token).auth_test()
+        _auth_cache.clear()
+        _auth_cache[token] = AuthorizeResult.from_auth_test_response(
+            auth_test_response=response, bot_token=token
+        )
+    return _auth_cache[token]
+
+
+def bot_identity() -> AuthorizeResult | None:
+    """The bot's own user and bot IDs, once it has talked to Slack."""
+    return _auth_cache.get(settings.get("slack.bot_token"))
+
+
+# Requests are verified in nephthys/web/slack_endpoint.py against the signing
+# secret currently in settings, so Bolt's own (fixed-secret) check is off.
+app = AsyncApp(
+    authorize=authorize,  # type: ignore[arg-type]  (None means "not installed")
+    request_verification_enabled=False,
+)
+
+
+def wants_message_event(event: Dict[str, Any]) -> bool:
+    """Whether Nephthys acts on this message event (also used by passthrough)."""
+    return bool(
+        event.get("channel") == env.slack_help_channel
+        or get_forwarded_ticket_user(event)
+    )
 
 
 @app.event("message")
@@ -59,7 +98,7 @@ async def handle_message(event: Dict[str, Any], client: AsyncWebClient):
         and event["message"].get("subtype") == "tombstone"
     ) or event.get("subtype") == "message_deleted"
 
-    if event["channel"] == env.slack_help_channel or get_forwarded_ticket_user(event):
+    if wants_message_event(event):
         async with perf_timer("Processing message event (total time)"):
             if is_message_deletion:
                 await on_message_deletion(event, client)
@@ -240,14 +279,14 @@ async def reopen_ticket(ack: AsyncAck, body: Dict[str, Any], client: AsyncWebCli
             channel=env.slack_help_channel,
             thread_ts=ticket.msg_ts,
             user=slack_id,
-            text="This thread has already been re-opened!",
+            text=env.transcript.error_already_reopened,
         )
     except PermissionDenied:
         await client.chat_postEphemeral(
             channel=env.slack_help_channel,
             thread_ts=ticket.msg_ts,
             user=slack_id,
-            text="Only helpers or the original poster can reopen their thread.",
+            text=env.transcript.error_reopen_denied,
         )
 
 
@@ -263,7 +302,7 @@ async def feedback_button(ack: AsyncAck, body: Dict[str, Any], client: AsyncWebC
             channel=env.slack_help_channel,
             thread_ts=ticket.msg_ts,
             user=slack_id,
-            text="Only the original poster can give feedback on this ticket.",
+            text=env.transcript.error_feedback_denied,
         )
         logging.info(
             f"Ignoring feedback attempt by non-OP. slack_id={slack_id} user_id={user.id if user else None} ticket_id={ticket_id}"
@@ -332,7 +371,7 @@ async def submit_feedback(ack: AsyncAck, body: Dict[str, Any], client: AsyncWebC
     )
 
     # Show a success dialog (customised to the user's feeling and if they gave textual feedback)
-    thank_you_text = "Feedback submitted successfully!"
+    thank_you_text = str(env.transcript.feedback_thanks)
     if text:
         thank_you_text += "\n\nThis goes a long way in helping us make the channel even better, thank you!"
         if rating == FeedbackRating.GREAT:
@@ -370,3 +409,10 @@ async def delete_macro(ack: AsyncAck, body: Dict[str, Any], client: AsyncWebClie
 @app.view("macro_form")
 async def macro_form(ack: AsyncAck, body: Dict[str, Any], client: AsyncWebClient):
     await macro_form_view_callback(ack, body, client)
+
+
+# Message shortcuts: edit or delete a message the bot posted
+app.shortcut(message_shortcuts.EDIT_SHORTCUT)(message_shortcuts.edit_shortcut)
+app.shortcut(message_shortcuts.DELETE_SHORTCUT)(message_shortcuts.delete_shortcut)
+app.view(message_shortcuts.EDIT_VIEW)(message_shortcuts.edit_view)
+app.view(message_shortcuts.DELETE_VIEW)(message_shortcuts.delete_view)

@@ -1,6 +1,5 @@
 from nephthys.database.tables import Macro
 from nephthys.database.tables import User
-from nephthys.utils.env import env
 from nephthys.views.home import AppHomeView
 from nephthys.views.home.components.header import get_header
 
@@ -9,16 +8,14 @@ async def get_macros_view(user: User | None) -> dict:
     header = get_header(user, AppHomeView.MACROS)
     can_manage = bool(user and (user.helper or user.admin))
 
-    macros = (
-        await Macro.objects().where(Macro.program == env.program).order_by(Macro.name)
-    )
+    macros = await Macro.objects().order_by(Macro.sort_order).order_by(Macro.name)
 
     blocks = [
         {
             "type": "header",
             "text": {
                 "type": "plain_text",
-                "text": f":rac_info: Macros for {env.program}",
+                "text": ":rac_info: Macros",
                 "emoji": True,
             },
         },

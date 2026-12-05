@@ -1,20 +1,6 @@
-<!DOCTYPE html>
-<html lang="en">
-
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>unauthorised</title>
-  <style>
-    html {
-      font-family: sans-serif;
-      color-scheme: light dark;
-    }
-  </style>
-</head>
-
-<body>
-  <p>sorry! you must be <a href="/lobby/login" title="click me to log in!">logged in</a> to access this page.</p>
-</body>
-
-</html>
+{% extends "web/plain.jinja" %}
+{% block title %}Sign in{% endblock %}
+{% block card %}
+<h1>Sign in first</h1>
+<p><a class="button primary wide" href="/login?next=/lobby/api_keys">Sign in with Slack</a></p>
+{% endblock %}

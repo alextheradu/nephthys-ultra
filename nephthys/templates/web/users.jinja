@@ -1,0 +1,39 @@
+{% extends "web/base.jinja" %}
+{% block title %}Users{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Users</h1>
+<p>Helpers are the members of the team channel: add or remove people there. Admins can also change credentials, channels and features.</p>
+<button type="button" class="button" data-post="/admin/users/sync" data-done="Synced with the team channel." data-reload>Sync with Slack now</button></div>
+
+{% if manager_sync is sameas false %}
+<p class="note">Slack does not let this bot read who the team channel's managers are (that needs an organisation admin's user token), so admins are the channel's creator, the maintainer, whoever ran setup, and anyone promoted here.</p>
+{% elif manager_sync %}
+<p class="note">Channel managers of the team channel are admins automatically.</p>
+{% endif %}
+
+<div class="table-wrap"><table>
+  <thead><tr><th>Person</th><th>Role</th><th>Why</th><th></th></tr></thead>
+  <tbody>
+  {% for u in users %}
+  <tr>
+    <td>{{ u.username or "unknown" }} <code class="alias">{{ u.slack_id }}</code>{% if u.id == me %} <span class="badge">you</span>{% endif %}</td>
+    <td>{{ "Admin" if u.admin else "Helper" }}{% if u.admin and not u.helper %} <span class="muted">(not in the team channel)</span>{% endif %}</td>
+    <td class="muted">{{ u.admin_source or ("team channel member" if u.helper else "") }}</td>
+    <td class="num">
+      {% if u.admin %}<button type="button" class="button small" data-role="0" data-slack-id="{{ u.slack_id }}">Remove admin</button>
+      {% else %}<button type="button" class="button small" data-role="1" data-slack-id="{{ u.slack_id }}">Make admin</button>{% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+
+<section class="settings-section">
+  <h2>Make someone else an admin</h2>
+  <form class="row" id="promote-form">
+    <input type="text" name="slack_id" placeholder="U0123456789" required pattern="[UW][A-Z0-9]+" aria-label="Slack member ID">
+    <button class="button">Make admin</button>
+  </form>
+  <p class="hint">Their Slack member ID: open their profile in Slack, the ⋮ menu, Copy member ID.</p>
+</section>
+{% endblock %}

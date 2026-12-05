@@ -1,6 +1,18 @@
-# Nephthys Plus
+# Nephthys Ultra
 
-Nephthys Plus is the bot powering many support channels in the Hack Club Slack such as #help and #hackclub-ai-help! Below is a guide to set her up for developing and here's a list of some of her features :)
+Nephthys is the bot behind Slack help channels: every question becomes a
+ticket, helpers get the tools to answer it, and the team sees how the channel
+is doing.
+
+This version is configured entirely from its own web UI. Deploy it on Hack Club
+Orchard from a template, open the site, follow the setup wizard, and from then
+on every message, feature, macro, tag and credential is a setting you change in
+the browser. No code edits, no environment variables, no redeploys.
+
+- [Deploying on Orchard](docs/deployment.md)
+- [Configuring the bot](docs/configuration.md)
+- [API](docs/api.md)
+- [Contributing](docs/contributing.md)
 
 ## Features
 
@@ -8,7 +20,7 @@ Nephthys Plus is the bot powering many support channels in the Hack Club Slack s
 
 Category tags are used to classify tickets into broader categories such as "Fulfillment", "Identity", or "Platform Issues". When a new ticket is created, AI analyzes the message content and automatically assigns the most relevant category tag.
 
-Helpers can reassign these tags in the private tickets channel if the AI suggestion is incorrect. Set `AI_CATEGORY_TAGGING=false` to turn off the automatic AI tagging and only tag tickets by hand.
+Helpers can reassign these tags in the private tickets channel if the AI suggestion is incorrect. Switch it off in Features to only tag tickets by hand.
 
 ### Team tags
 
@@ -19,35 +31,27 @@ You can assign yourself to get notified for specific tags on the app home
 
 ### FAQ links
 
-If a program's transcript sets `faq_canvas_id` (the `F...` ID of its FAQ canvas), Nephthys reads the canvas on startup and every 15 minutes. When a new ticket comes in, AI picks the FAQ question that answers it (if any) and replies in the thread with a direct link to it. Each top-level bullet in the canvas is treated as a question, with the bullets nested under it as the answer. Needs `OPENROUTER_API_KEY` and the `files:read` scope.
+Set the FAQ canvas ID in Features (the `F...` ID of the canvas) and Nephthys reads the canvas on startup and every 15 minutes. When a new ticket comes in, AI picks the FAQ question that answers it (if any) and replies in the thread with a direct link to it. Each top-level bullet in the canvas is treated as a question, with the bullets nested under it as the answer. Needs an AI key and a user token.
 
-If the transcript also sets `faq_events_question` (the canvas question whose answer lists each event followed by its help channel), AI can tell when a question is about one specific event and replies with "hey, is this *event*? if so then ask in *channel*" (the `event_channel_suggestion` text), instead of the generic events link. Programs that don't set it never get this.
+If you also name the canvas question whose answer lists each event followed by its help channel, AI can tell when a question is about one specific event and replies with "hey, is this *event*? if so then ask in *channel*" (editable on the Messages page), instead of the generic events link.
 
 ### Macros
 
-Sometimes it’s nice to be able to do things quickly... Here’s where macros come in! Send one of the following messages in an open thread and something will happen
+Send one of these in an open thread and something happens:
 
-- `?resolve` - the ticket gets closed. Equivalent of hitting the resolve button
+- `?resolve` (or `?close`) - close the ticket, same as the resolve button
 - `?reopen` - reopen a closed ticket
-- `?identity` - redirect to #identity-help
-- `?faq` - redirect to the FAQ
-- `?hii` - silly message :3
-- `?fraud` - redirect to Fraud Squad
-- `?forward` - forward the thread to another channel
-- `?threadrip <reason>` - delete the whole thread (original post and every reply)
+- `?forward #channel` - forward the thread to another channel
+- `?threadrip <reason>` - delete the whole thread
 - `?deleteop` - delete only the original post
 - `?stale` - close a stale ticket with a polite message
 - `?tag <tag_name>` - add a team tag to the ticket
-- `?thread` - remove the reaction and all Nephthys+ replies to unclutter duplicates
-- `?shipwrights` - redirect to #ask-the-shipwrights
-- `?hackatime` - redirect to #hackatime-help
-- more to come?? feel free to PR your own into aoishik/nephthys-plus or tell me what you want
+- `?thread` - remove the reaction and the bot's replies to unclutter duplicates
+- `?faq`, `?hii` - example reply macros, created on first start
 
-Program-specific macros can be added from the App Home (see below) without touching code.
-
-#### Custom Program Macros
-
-Helpers and admins can add, edit, and delete custom program macros from the **Macros** tab on the bot's App Home. Each macro can optionally be set to keep the ticket open (instead of resolving it) or to run on closed tickets.
+Reply macros are yours to define: add, edit, reorder and delete them on the
+Macros page of the web UI, give them other names, and switch any built-in macro
+off or rename it.
 
 ### Leaderboard
 
@@ -59,111 +63,40 @@ Helpers can see more detailed stats at any time on the app home for the bot!
 
 When you send a message in a help thread, that thread is assigned to you and it is up to you to resolve it. You can see a list of threads waiting for you on the app home - just select the Assigned Tickets tab at the top
 
-## Prerequisites
+### Passthrough and message shortcuts
 
-- Python (3.13 or later)
-- uv
-- A Slack workspace where you have permissions to install apps
-- Tunneling tool (for local development)
-- A PostgreSQL database (you can run one in Docker using the command below)
+Run your own code on the same Slack app: requests Nephthys does not handle are
+forwarded to a URL you set. Helpers can also edit or delete the bot's messages
+from the message menu in Slack. Both are described in
+[docs/configuration.md](docs/configuration.md).
 
-```bash
-docker run --name hh-postgres -e POSTGRES_PASSWORD=postgres -p 5432:5432 -d postgres
+## Running it locally
+
+You need Python 3.13+, [uv](https://docs.astral.sh/uv/), a Postgres database, a
+Slack workspace where you can install apps, and a tunnel (for example
+`cloudflared` or `ngrok`) so Slack can reach your machine.
+
+```sh
+docker run --name nephthys-postgres -e POSTGRES_PASSWORD=postgres -p 5432:5432 -d postgres
+git clone https://github.com/alextheradu/nephthys-ultra
+cd nephthys-ultra
+uv sync
+cp .env.sample .env          # then set SECRET_KEY and SETUP_PASSWORD
+uv run piccolo migrations forwards nephthys
+uv run nephthys
 ```
 
-For production, see [docs/deployment.md](docs/deployment.md) (Orchard).
+Start your tunnel, open its HTTPS address, and follow the setup wizard. The
+wizard builds the Slack app manifest for that address.
 
-## Setting up the Slack App
+## Tests
 
-1. Go to [https://api.slack.com/apps](https://api.slack.com/apps) and click "Create New App".
-2. Choose "From an app manifest" and select your workspace.
-3. Copy and paste the manifest in `manifest.yml`.
-4. Review and create the app.
-5. In the "Basic Information" section, note down the `App Id`, `Client Id`, `Client Secret`, `Signing Secret` .
-6. Go to "OAuth & Permissions" and install the app to your workspace. Note down the "Bot User OAuth Token".
+```sh
+uv run pytest                                                  # unit tests
+TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/nephthys_test \
+  uv run pytest                                                # plus the end-to-end tests
+```
 
-## Setting up the Project
-
-1. Clone the repository:
-
-   ```sh
-   git clone https://github.com/aoishik/nephthys-plus
-   cd nephthys-plus
-   ```
-
-2. Install dependencies:
-
-   ```sh
-   uv sync
-   source .venv/bin/activate # for bash/zsh
-   source .venv/bin/activate.fish # for fish
-   source .venv/bin/activate.csh # for csh
-   source .venv/bin/activate.ps1 # for powershell
-   ```
-
-3. Copy the `.env.sample` file to `.env`:
-
-   ```sh
-   cp .env.sample .env
-   ```
-
-4. Edit the `.env` file and fill in the values:
-
-## Running the Application
-
-1. Start your tunneling tool and expose the local server. (Not needed in socket mode with `SLACK_APP_TOKEN` set)
-
-   Note the HTTPS URL you get.
-
-2. Update your Slack app's request URLs:
-
-   - Go to your Slack app's settings.
-   - In "Event Subscriptions" and "Interactivity & Shortcuts", update the request URL to your HTTPS URL followed by `/slack/events`.
-   - In "OAuth & Permissions", update `Redirect URLs` to your HTTPS URL followed by `/slack/oauth_redirect`.
-
-3. MAKE SURE YOU CHANGE THE COMMAND - DO NOT USE THE SAME COMMAND
-4. Install pre-commit hooks:
-
-   ```sh
-   uv run pre-commit install
-   ```
-
-5. Start your database and update the database schema: (change the DB URL if needed)
-
-   ```sh
-   DATABASE_URL="postgresql://postgres:postgres@localhost:5432/nephthys+" piccolo migrations forwards nephthys+
-   ```
-
-6. Start the application:
-
-   ```sh
-   nephthys+
-   ```
-
-Your Slack app should now be running and connected to your Slack workspace!
-
-## Contributing
-
-Contributions are welcome! Please feel free to submit a Pull Request.
-
-A work-in progress document with some codebase conventions can be found at [docs/contributing.md](docs/contributing.md).
-
-The [#nephthys+-dev](https://hackclub.enterprise.slack.com/archives/C09QR2BH3GE) channel in the Slack is available for technical discussion or questions.
-
-### Scripts
-
-The codebase contains some scripts in the `nephthys+/scripts/` directory to help with development and testing. They are documented below.
-
-#### Adding Dummy Data
-
-`add_dummy_data.py` is a script that adds a bunch of dummy (i.e. fake) support ticket records to the database, for stress-testing/performance testing.
-
-Usage: `uv run nephthys+/scripts/add_dummy_data.py <num_records>`
-
-- Ensure you run it after the `nephthys+` has been run at least once (and once the DB has been initialized)
-- It takes a while to run (adding 20k records takes ~50 seconds on my machine)
-- Don't run this in production, obviously
-
-## License
-
-This project is licensed under the MIT License.
+The end-to-end tests drive the whole web UI and the bot against a real
+database with Slack faked. They empty the database they are pointed at, so give
+them their own.

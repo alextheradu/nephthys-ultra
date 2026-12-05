@@ -8,4 +8,7 @@ class Stale(ReplyMacro):
     """
 
     name = "stale"
-    message = env.transcript.stale_tickets_macro
+
+    @property
+    def message(self) -> str:  # type: ignore[override]
+        return env.transcript.stale_tickets_macro

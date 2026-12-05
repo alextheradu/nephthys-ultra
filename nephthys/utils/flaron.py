@@ -3,6 +3,7 @@ from typing import Any
 
 from aiohttp import ClientTimeout
 
+from nephthys.config.store import settings
 from nephthys.utils.env import env
 
 # Statuses meaning the person hasn't been identity verified (the verified_* statuses
@@ -36,5 +37,7 @@ async def is_not_identity_verified(slack_id: str) -> bool:
     A failed lookup or an unclear status returns False, so AI steps just don't
     get the hint. The raw Flaron data is never passed to the AI.
     """
+    if not settings.get("feature.flaron"):
+        return False
     profile = await get_flaron_profile(slack_id)
     return bool(profile) and profile.get("idv_status") in NOT_VERIFIED_STATUSES

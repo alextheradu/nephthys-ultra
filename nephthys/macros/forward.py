@@ -147,10 +147,7 @@ class Forward(Macro):
             destination_ts = destination_payload.get("ts")
             if not isinstance(destination_ts, str):
                 raise ValueError("Slack did not return a forwarded message timestamp")
-            destination_link = (
-                f"https://hackclub.slack.com/archives/{destination_channel}/"
-                f"p{destination_ts.replace('.', '')}"
-            )
+            destination_link = env.message_link(destination_channel, destination_ts)
             helper_profile = await get_user_profile(helper.slack_id)
             forwarded_text = f"We’ve forwarded your question to <#{destination_channel}>, See the thread here: <{destination_link}|message>"
             await reply_to_ticket(

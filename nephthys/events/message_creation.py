@@ -11,6 +11,7 @@ from prometheus_client import Histogram
 from slack_sdk.errors import SlackApiError
 from slack_sdk.web.async_client import AsyncWebClient
 
+from nephthys.config.store import settings
 from nephthys.database.enums import TicketStatus
 from nephthys.database.enums import UserType
 from nephthys.database.tables import BotMessage
@@ -218,13 +219,15 @@ async def handle_new_question(
         if past_tickets == 0
         else env.transcript.ticket_create.replace("(user)", author.display_name())
     )
-    ticket_url = f"https://hackclub.slack.com/archives/{env.slack_ticket_channel}/p{ticket_message_ts.replace('.', '')}"
+    ticket_url = env.message_link(env.slack_ticket_channel, ticket_message_ts)
 
     wait_estimate = None
     if env.transcript.wait_time_estimate:
         try:
             async with perf_timer("Calculating average wait time"):
-                average_wait = await average_wait_minutes()
+                average_wait = await average_wait_minutes(
+                    days=settings.get("feature.wait_time_days")
+                )
             if average_wait is not None:
                 wait_estimate = env.transcript.wait_time_estimate.replace(
                     "{wait}", format_wait(average_wait)
@@ -376,7 +379,10 @@ async def send_user_facing_message(
         buttons.append(
             {
                 "type": "button",
-                "text": {"type": "plain_text", "text": "BETA ask ai"},
+                "text": {
+                    "type": "plain_text",
+                    "text": env.transcript.ask_ai_button,
+                },
                 "action_id": "ask_ai",
                 "value": f"{event['ts']}",
             }
@@ -437,6 +443,8 @@ async def on_message(event: dict[str, Any], client: AsyncWebClient):
     """
     Handle incoming messages in Slack.
     """
+    if settings.get("bot.paused"):
+        return
     forwarded_user_id = get_forwarded_ticket_user(event)
     if forwarded_user_id:
         if await Ticket.objects().where(Ticket.msg_ts == event["ts"]).first():
@@ -462,7 +470,11 @@ async def on_message(event: dict[str, Any], client: AsyncWebClient):
         )
 
     # Messages sent in a thread with the "send to channel" checkbox checked
-    if event.get("subtype") == "thread_broadcast" and not (db_user and db_user.helper):
+    if (
+        settings.get("feature.broadcast_delete")
+        and event.get("subtype") == "thread_broadcast"
+        and not (db_user and db_user.helper)
+    ):
         async with perf_timer("Handling message sent to channel"):
             await handle_message_sent_to_channel(event, client)
 
@@ -487,7 +499,7 @@ async def on_message(event: dict[str, Any], client: AsyncWebClient):
 async def generate_ticket_title(
     text: str, files: list[dict[str, Any]] | None = None
 ) -> str | None:
-    if not ai_client:
+    if not ai_client or not settings.get("feature.ai_titles"):
         return None
 
     prompt = f"Here is a message from a user: {text or '(no text)'}\n\nPlease give this ticket a title."
@@ -506,15 +518,7 @@ async def generate_ticket_title(
             messages=[
                 {
                     "role": "system",
-                    "content": (
-                        "You are a helpful assistant that helps organise tickets for Hack Club's support team. You're going to take in a message and give it a title. "
-                        "The title will be used for internal dashboards, short ticket lists, and other similar places. "
-                        "You will return no other content. Use proper sentence case, not title case. Avoid quote marks."
-                        "Even if it's silly please summarise it. You can see attached images, PDFs and text files, but not other kinds of file. "
-                        "Use no more than 7 words, but as few as possible. "
-                        "Some internal terms you should spell/capitalise correctly: Hack Club, Hackatime, Stardance. "
-                        "Also correctly capitalise terms like VSCode, PyCharm, API, and GitHub."
-                    ),
+                    "content": settings.get("prompt.title_system"),
                 },
                 {
                     "role": "user",
@@ -562,7 +566,7 @@ async def generate_category_tag(text: str) -> CategoryTag | None:
             questions={
                 "category": {
                     "type": "choice",
-                    "instructions": "Which internal tracking category should this ticket be labeled as?",
+                    "instructions": settings.get("prompt.category_instructions"),
                     "criteria": {tag.name: tag.description for tag in category_tags},
                 }
             },

@@ -1,0 +1,82 @@
+{% extends "web/base.jinja" %}
+{% from "web/_fields.jinja" import sections_form %}
+{% block content %}
+<div class="page-head">
+  <h1>{{ title }}</h1>
+  <p>{{ intro }}</p>
+</div>
+
+{% if page_id == "messages" %}
+<p class="note">Placeholders in curly braces are filled in when the message is sent. Every message can also use
+{% for n in global_names %}<code>{{ "{" ~ n ~ "}" }}</code>{{ ", " if not loop.last }}{% endfor %}.
+Slack formatting works: <code>*bold*</code>, <code>_italic_</code>, <code>&lt;https://example.com|a link&gt;</code>.</p>
+{% endif %}
+
+{% if page_id == "slack" %}
+<section class="settings-section">
+  <h2>Connection</h2>
+  <p>Slack is <strong class="{{ 'good-text' if slack_state.slack == 'connected' else 'bad-text' }}">{{ slack_state.slack }}</strong>{% if slack_state.team %} to {{ slack_state.team }}{% endif %}{% if slack_state.slack_error %}: {{ slack_state.slack_error }}{% endif %}.</p>
+  <div class="row"><button type="button" class="button" data-post="/admin/status/reconnect" data-done="Connected.">Reconnect</button>
+  <a class="button" href="/setup?to=repair">Repair page</a></div>
+</section>
+<section class="settings-section">
+  <h2>App manifest</h2>
+  {% if manifest_stale %}
+  <div class="banner warn">The Slack app has not been given this version of the manifest yet. Until it is, newer features (sign-in, message shortcuts, your extra manifest) may not work.</div>
+  {% else %}<p class="good-text">The Slack app is up to date with this manifest.</p>{% endif %}
+  <p>To update by hand: in the Slack app's settings open <em>App Manifest</em>, paste this, save, and reinstall if Slack asks.</p>
+  <div class="code-block">
+    <button type="button" class="button small copy" data-copy="#manifest">Copy</button>
+    <pre id="manifest">{{ manifest }}</pre>
+  </div>
+  <div class="row">
+    {% if can_push_manifest %}<button type="button" class="button primary" data-post="/admin/slack/manifest" data-done="Slack app updated." data-reload>Update the Slack app now</button>{% endif %}
+    {% if manifest_stale %}<button type="button" class="button" data-post="/admin/slack/manifest" data-body='{"mark_only": true}' data-done="Marked as up to date." data-reload>I have pasted it</button>{% endif %}
+  </div>
+</section>
+{% endif %}
+
+{% if page_id == "passthrough" %}
+{% if socket_mode %}<div class="banner warn">Passthrough does not work in socket mode, because Slack requests never reach this site. Turn socket mode off on the Slack app page to use it.</div>{% endif %}
+<section class="settings-section">
+  <h2>How it works</h2>
+  <ul class="plain-list">
+    <li>Slack keeps sending everything to this site. Nephthys handles what is hers.</li>
+    <li>Everything else (your buttons, shortcuts, slash commands, modals, and events she ignores) is sent on to your URL, unchanged, with Slack's signature headers.</li>
+    <li>For buttons, commands and modals your server's response goes back to Slack, so answer within the time limit below. Events are forwarded in the background.</li>
+    <li>Add your own scopes, commands and events in <a href="/admin/s/slack#f-slack.extra_manifest">Extra manifest</a>.</li>
+  </ul>
+</section>
+{% endif %}
+
+{{ sections_form(sections) }}
+
+{% if page_id == "ai" %}
+<section class="settings-section">
+  <h2>Check the provider</h2>
+  <p>Sends one short request with the ticket-title model. Save first.</p>
+  <button type="button" class="button" data-post="/admin/ai/test" data-done="The provider answered.">Test</button>
+</section>
+{% endif %}
+
+{% if page_id == "passthrough" %}
+<section class="settings-section">
+  <h2>Try it</h2>
+  <p>Sends a signed sample request to your URL, of type <code>nephthys_passthrough_test</code>. Save first.</p>
+  <button type="button" class="button" data-post="/admin/passthrough/test" data-done="Your server answered." data-reload>Send test request</button>
+  <h2>Recent requests</h2>
+  {% if log %}
+  <div class="table-wrap"><table>
+    <thead><tr><th>When</th><th>Kind</th><th>What</th><th>Result</th><th class="num">Time</th></tr></thead>
+    <tbody>
+    {% for r in log %}
+    <tr><td><time datetime="{{ r.created_at.isoformat() }}">{{ r.created_at.strftime("%d %b %H:%M:%S") }}</time></td><td>{{ r.kind }}</td><td><code>{{ r.identifier }}</code></td>
+      <td class="{{ 'bad-text' if r.error or (r.status and r.status >= 400) else '' }}">{{ r.error or r.status }}</td><td class="num">{{ r.duration_ms }} ms</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}<p class="empty-note">Nothing has been forwarded yet.</p>{% endif %}
+</section>
+{% endif %}
+{% endblock %}
+{% block data %}<script type="application/json" id="globals">{{ globals | tojson_safe }}</script>{% endblock %}

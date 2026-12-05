@@ -1,0 +1,55 @@
+{% extends "web/plain.jinja" %}
+{% block title %}Slack app{% endblock %}
+{% block body_class %}plain wide-card{% endblock %}
+{% block card %}
+<h1>Connect a Slack app</h1>
+<p>The bot runs as its own Slack app. Pick whichever way is easier.</p>
+
+<form method="post" class="stack">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  <label>Bot name
+    <input type="text" name="app_title" value="{{ app_title }}" maxlength="35" required>
+    <span class="hint">Shown in Slack and at the top of this site. Save it with either option below.</span>
+  </label>
+
+  <section class="option">
+    <h2>Option 1: let Nephthys create the app</h2>
+    {% if app_created %}
+    <p class="good-text">The Slack app has been created. Install it to your workspace to continue.</p>
+    <button class="button primary" name="action" value="install">Install to Slack</button>
+    {% else %}
+    <ol class="plain-list">
+      <li>Open <a href="https://api.slack.com/apps" target="_blank" rel="noopener">api.slack.com/apps</a> and scroll to <em>Your App Configuration Tokens</em>.</li>
+      <li>Generate a token for your workspace and paste the <em>access token</em> here.</li>
+    </ol>
+    <label>App configuration token
+      <input type="password" name="config_token" autocomplete="off" placeholder="xoxe.xoxp-…">
+    </label>
+    <label>Refresh token <span class="hint">optional: lets Nephthys update the app by itself later</span>
+      <input type="password" name="config_refresh_token" autocomplete="off" placeholder="xoxe-…">
+    </label>
+    <button class="button primary" name="action" value="create">Create the app and install it</button>
+    <p class="hint">Some workspaces need an admin to approve new apps. If Slack refuses, use option 2. If Slack later shows the app's Request URL as unverified, open Event Subscriptions in the app's settings and press Retry.</p>
+    {% endif %}
+  </section>
+
+  <section class="option">
+    <h2>Option 2: create it yourself</h2>
+    <ol class="plain-list">
+      <li>Go to <a href="https://api.slack.com/apps" target="_blank" rel="noopener">api.slack.com/apps</a>, choose <em>Create New App</em>, then <em>From a manifest</em>.</li>
+      <li>Paste this manifest (JSON). It already has this site's address in it.</li>
+      <li>Install the app to your workspace, then copy the values below from <em>OAuth &amp; Permissions</em> and <em>Basic Information</em>.</li>
+    </ol>
+    <div class="code-block">
+      <button type="button" class="button small copy" data-copy="#manifest">Copy</button>
+      <pre id="manifest">{{ manifest }}</pre>
+    </div>
+    <label>Bot token <input type="password" name="slack.bot_token" autocomplete="off" placeholder="xoxb-…"></label>
+    <label>User token <span class="hint">optional but recommended</span><input type="password" name="slack.user_token" autocomplete="off" placeholder="xoxp-…"></label>
+    <label>Signing secret <input type="password" name="slack.signing_secret" autocomplete="off"></label>
+    <label>Client ID <span class="hint">for Sign in with Slack</span><input type="text" name="slack.client_id" autocomplete="off"></label>
+    <label>Client secret <input type="password" name="slack.client_secret" autocomplete="off"></label>
+    <button class="button" name="action" value="manual">Save and continue</button>
+  </section>
+</form>
+{% endblock %}

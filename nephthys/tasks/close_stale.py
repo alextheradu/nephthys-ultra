@@ -7,6 +7,7 @@ from datetime import timezone
 from slack_sdk.errors import SlackApiError
 
 from nephthys.actions.resolve import resolve
+from nephthys.config.store import settings
 from nephthys.database.enums import TicketStatus
 from nephthys.database.tables import Ticket
 from nephthys.database.tables import User
@@ -78,20 +79,10 @@ async def get_is_stale(ts: str, stale_ticket_days: int, max_retries: int = 3) ->
     return False
 
 
-STALE_INSTRUCTIONS = (
-    "This support ticket has had no activity for a while. Should it be closed? "
-    "Close it if the question was answered, the poster was redirected to another channel "
-    "or resource (that counts as solved), a helper asked a follow-up and the poster never "
-    "replied, the poster stopped replying or said thanks, or it is spam/test/nonsense/greeting. "
-    "Keep it open ONLY if (a) nobody has replied to a real question yet, or (b) the poster's "
-    "last message is a real question or complaint that no one answered or acted on."
-)
-
-
 async def jev_should_close(ticket: Ticket) -> bool:
     """Asks Jev whether a stale ticket should be closed. Without AI configured, every
     stale ticket closes (the old behaviour); on error, it stays open until the next run."""
-    if not ai_client:
+    if not ai_client or not settings.get("feature.stale_ai_check"):
         return True
     try:
         replies = await env.slack_client.conversations_replies(
@@ -124,7 +115,7 @@ async def jev_should_close(ticket: Ticket) -> bool:
             questions={
                 "close": {
                     "type": "choice",
-                    "instructions": STALE_INSTRUCTIONS,
+                    "instructions": settings.get("prompt.stale_instructions"),
                     "criteria": {
                         "close": "Close the ticket.",
                         "keep_open": "Leave it open, the poster still needs help.",
@@ -151,7 +142,7 @@ async def close_stale_tickets():
 
     stale_ticket_days = env.stale_ticket_days
     if not stale_ticket_days:
-        logging.warning("Skipping ticket auto-close (STALE_TICKET_DAYS not set)")
+        logging.debug("Skipping ticket auto-close (turned off)")
         return
 
     logging.info(f"Closing stale tickets, threshold_days={stale_ticket_days}")
@@ -193,7 +184,9 @@ async def close_stale_tickets():
                             await env.slack_client.chat_postMessage(
                                 channel=env.slack_help_channel,
                                 thread_ts=ticket.msg_ts,
-                                text=f":rac_nooo: <@{assignee.slack_id}> this ticket is still open and the poster looks like they still need help, please help out!",
+                                text=env.transcript.stale_nudge.format(
+                                    assignee=assignee.slack_id
+                                ),
                             )
                         continue
                     try:
