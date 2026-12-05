@@ -3,7 +3,7 @@
 {% block shell %}
 <main class="card-page">
   <div class="card">
-    <div class="card-brand"><img src="/public/web/hackclub/flag-standalone.svg" alt="Hack Club" width="52" height="30"><span>{{ app_title }}</span></div>
+    <div class="card-brand">{% if logo %}<img class="logo" src="{{ logo }}" alt="" width="44" height="44">{% else %}<img src="/public/web/hackclub/flag-standalone.svg" alt="Hack Club" width="52" height="30">{% endif %}<span>{{ app_title }}</span></div>
     {% if step is defined and step %}
     <ol class="steps" aria-label="Setup progress">
       <li class="{{ 'done' if step > 1 else 'now' }}">Slack app</li>

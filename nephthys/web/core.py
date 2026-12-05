@@ -17,6 +17,7 @@ from starlette.responses import Response
 from starlette.templating import Jinja2Templates
 
 from nephthys.config.legacy import legacy_mode
+from nephthys.config.logo import logo_path
 from nephthys.config.store import settings
 from nephthys.database.tables import User
 from nephthys.utils.env import TEMPLATES_DIR
@@ -125,6 +126,7 @@ def render(
         "path": req.url.path,
         "csrf": csrf_token(req) if "session" in req.scope else "",
         "paused": settings.get("bot.paused"),
+        "logo": logo_path(),
         "search_index": search_index(role),
         **ctx,
     }

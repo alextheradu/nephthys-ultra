@@ -167,6 +167,8 @@ app = Starlette(
         ),
         Route(path="/admin/export", endpoint=admin.export_page, methods=GET_POST),
         Route(path="/admin/import", endpoint=admin.import_page, methods=GET_POST),
+        Route(path="/assets/logo", endpoint=admin.logo_file, methods=["GET"]),
+        Route(path="/admin/logo", endpoint=admin.logo_upload, methods=["POST"]),
         Route(path="/admin/status", endpoint=admin.status_page, methods=["GET"]),
         Route(
             path="/admin/status/reconnect", endpoint=admin.reconnect, methods=["POST"]

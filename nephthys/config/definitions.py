@@ -67,6 +67,13 @@ s("system.setup_user", "user", "", "Who ran setup")
 s("system.slack_app_id", "str", "", "Slack app ID")
 s("system.manifest_hash", "str", "", "Hash of the manifest the Slack app was given")
 s("system.seeded_macros", "bool", False, "Default macros were created")
+s(
+    "system.logo_version",
+    "str",
+    "",
+    "Version of the uploaded logo",
+    "Empty when there is no logo. Changes on every upload so caches refresh.",
+)
 
 # ---------------------------------------------------------------------------
 # Slack app
@@ -241,6 +248,13 @@ s(
     "Shown at the top of the App Home and of this site.",
     env_vars=("APP_TITLE",),
     attr="app_title",
+)
+s(
+    "general.logo_on_messages",
+    "bool",
+    True,
+    "Use the logo on the bot's Slack messages",
+    "Once a logo is uploaded above, the bot's messages show it as their picture.",
 )
 s(
     "permissions.tag_editors",

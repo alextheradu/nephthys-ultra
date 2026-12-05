@@ -25,6 +25,9 @@ channel's managers are admins too. The Users page says whether that is working.
   own, give them other names, reorder them, switch the built-in ones off.
 - **Tags.** Team tags and category tags.
 - **Features.** A switch for every part of the bot, with its numbers next to it.
+  Also where you upload the bot's **logo**: it is shown on this site and used as
+  the picture on the bot's Slack messages. (Slack does not let an app change its
+  own profile picture, so the page also explains how to set that one by hand.)
 - **AI.** Provider, API key, a model per task, and the prompts (under
   Advanced, each with reset to default).
 - **Channels.** Where the bot works and who the maintainer is.

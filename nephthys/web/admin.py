@@ -8,6 +8,7 @@ import time
 from datetime import datetime
 from datetime import UTC
 from typing import Any
+from urllib.parse import quote
 
 from slack_sdk.errors import SlackApiError
 from starlette.requests import Request
@@ -16,6 +17,7 @@ from starlette.responses import RedirectResponse
 from starlette.responses import Response
 
 from nephthys import runtime
+from nephthys.config import logo
 from nephthys.config import portable
 from nephthys.config.audit import record_change
 from nephthys.config.legacy import unused_env_vars
@@ -157,6 +159,14 @@ async def settings_page(req: Request, user: User) -> Response:
                 and settings.get("system.slack_app_id")
             ),
             "slack_state": runtime.state,
+        }
+    if page_id == "features":
+        app_id = settings.get("system.slack_app_id")
+        extra = {
+            "logo_error": (req.query_params.get("logo_error") or "")[:200],
+            "slack_app_settings": f"https://api.slack.com/apps/{app_id}/general"
+            if app_id
+            else "https://api.slack.com/apps",
         }
     if page_id == "passthrough":
         extra = {
@@ -1167,6 +1177,38 @@ async def manifest_push(req: Request, user: User) -> Response:
         return fail(str(e))
     logging.info(f"Slack manifest marked current by user_id={user.id}")
     return ok()
+
+
+@page("admin")
+async def logo_upload(req: Request, user: User) -> Response:
+    """Upload or remove the bot's logo."""
+    form = await req.form()
+    try:
+        if form.get("action") == "remove":
+            await logo.remove_logo(user_id=user.id)
+        else:
+            upload = form.get("file")
+            if upload is None or isinstance(upload, str):
+                raise logo.LogoError("Choose an image first.")
+            await logo.save_logo(await upload.read(logo.MAX_BYTES + 1), user_id=user.id)
+    except logo.LogoError as e:
+        return RedirectResponse(
+            f"/admin/s/features?logo_error={quote(str(e))}#logo", status_code=303
+        )
+    return RedirectResponse("/admin/s/features#logo", status_code=303)
+
+
+async def logo_file(req: Request) -> Response:
+    """The logo itself. Public, because Slack fetches it for message pictures."""
+    found = await logo.load_logo()
+    if not found:
+        return Response("No logo has been uploaded.", status_code=404)
+    content_type, data = found
+    headers = {"Cache-Control": "public, max-age=31536000, immutable"}
+    if req.query_params.get("download"):
+        extension = content_type.split("/")[1].replace("jpeg", "jpg")
+        headers["Content-Disposition"] = f'attachment; filename="bot-logo.{extension}"'
+    return Response(data, media_type=content_type, headers=headers)
 
 
 async def health_json() -> JSONResponse:

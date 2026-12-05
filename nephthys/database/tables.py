@@ -254,3 +254,12 @@ class PassthroughLog(Table, tablename="PassthroughLog"):
     error = Text(null=True)
     duration_ms = Integer(default=0, db_column_name="durationMs")
     created_at = Timestamptz(default=TimestamptzNow(), db_column_name="createdAt")
+
+
+class Asset(Table, tablename="Asset"):
+    """A file uploaded through the web UI, such as the bot's logo."""
+
+    name = Text(primary_key=True)
+    content_type = Text(db_column_name="contentType")
+    data = Bytea()
+    updated_at = Timestamptz(default=TimestamptzNow(), db_column_name="updatedAt")

@@ -82,6 +82,14 @@ app = AsyncApp(
 )
 
 
+@app.middleware
+async def use_branded_client(context, next):
+    """Listeners post through the client that adds the bot's logo."""
+    if settings.get("slack.bot_token"):
+        context["client"] = env.slack_client
+    await next()
+
+
 def wants_message_event(event: Dict[str, Any]) -> bool:
     """Whether Nephthys acts on this message event (also used by passthrough)."""
     return bool(

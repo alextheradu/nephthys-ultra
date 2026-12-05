@@ -49,6 +49,45 @@ Slack formatting works: <code>*bold*</code>, <code>_italic_</code>, <code>&lt;ht
 </section>
 {% endif %}
 
+{% if page_id == "features" %}
+<section class="settings-section" id="logo">
+  <h2>Logo</h2>
+  <p class="section-intro">Your bot's picture. Shown on this site and on the bot's messages in Slack.</p>
+  {% if logo_error %}<div class="banner bad" role="alert">{{ logo_error }}</div>{% endif %}
+  <div class="logo-row">
+    {% if logo %}<img class="logo-preview" src="{{ logo }}" alt="Current logo" width="96" height="96">
+    {% else %}<div class="logo-preview empty-logo" aria-hidden="true">?</div>{% endif %}
+    <div class="stack">
+      <form method="post" action="/admin/logo" enctype="multipart/form-data" class="row">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="file" name="file" accept="image/png,image/jpeg,image/gif" required aria-label="Logo image">
+        <button class="button primary">{{ "Replace" if logo else "Upload" }}</button>
+      </form>
+      <p class="hint">PNG, JPEG or GIF, under 1 MB. A square image of at least 512 by 512 pixels looks best.</p>
+      {% if logo %}
+      <div class="row">
+        <a class="button small" href="{{ logo }}&amp;download=1">Download</a>
+        <form method="post" action="/admin/logo">
+          <input type="hidden" name="_csrf" value="{{ csrf }}">
+          <button class="button small danger" name="action" value="remove">Remove</button>
+        </form>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+  <details>
+    <summary>Also change the picture on the bot's Slack profile</summary>
+    <p>Slack does not let apps change their own profile picture, so that one is set by hand, once:</p>
+    <ol class="plain-list">
+      <li>{% if logo %}Download the logo above.{% else %}Upload a logo above, then download it.{% endif %} Slack wants a square PNG or JPEG between 512 and 2000 pixels.</li>
+      <li>Open <a href="{{ slack_app_settings }}" target="_blank" rel="noopener">the Slack app's Basic Information page</a> and scroll to <em>Display Information</em>.</li>
+      <li>Under <em>App icon</em> choose the file, then <em>Save Changes</em>.</li>
+    </ol>
+    <p class="hint">That picture is used on the bot's profile, its App Home, and any message sent before a logo was uploaded here.</p>
+  </details>
+</section>
+{% endif %}
+
 {{ sections_form(sections) }}
 
 {% if page_id == "ai" %}

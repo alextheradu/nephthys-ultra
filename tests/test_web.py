@@ -19,7 +19,7 @@ pytestmark = pytest.mark.db
 
 TABLES = (
     '"Setting", "ConfigChange", "PassthroughLog", "Macro", "Feedback", "BotMessage", '
-    '"tags_on_tickets", "user_tag_subscriptions", "Ticket", "Tag", "CategoryTag", "api_key", "User"'
+    '"tags_on_tickets", "user_tag_subscriptions", "Ticket", "Tag", "CategoryTag", "api_key", "Asset", "User"'
 )
 
 
@@ -1838,3 +1838,130 @@ def test_reply_macros_cannot_shadow_enabled_built_ins(client, slack):
         return claimed
 
     assert run(client, shadow) == ["reopen"]
+
+
+# ---------------------------------------------------------------------------
+# The bot's logo
+# ---------------------------------------------------------------------------
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+
+
+def upload_logo(client, content: bytes, name: str = "logo.png", **data):
+    token = csrf_of(client.get("/admin/s/features"))
+    return client.post(
+        "/admin/logo",
+        data={"_csrf": token, **data},
+        files={"file": (name, io.BytesIO(content), "image/png")},
+    )
+
+
+def test_logo_upload_rejects_what_is_not_a_small_image(client, slack):
+    sign_in(client, slack, "U0CREATOR")  # an admin at this point in the file
+    assert client.get("/assets/logo").status_code == 404
+    for content, message in (
+        (b"<svg onload=alert(1)>", "PNG, JPEG or GIF"),
+        (b"<html><script>alert(1)</script>", "PNG, JPEG or GIF"),
+        (PNG + b"\x00" * (1024 * 1024), "too big"),
+    ):
+        refused = upload_logo(client, content)
+        assert (
+            refused.status_code == 303 and "logo_error" in refused.headers["location"]
+        )
+        assert message in client.get(refused.headers["location"]).text
+    assert client.get("/assets/logo").status_code == 404
+    assert settings.get("system.logo_version") == ""
+    # helpers and outsiders cannot upload, and it needs the CSRF token
+    assert (
+        client.post(
+            "/admin/logo", files={"file": ("l.png", io.BytesIO(PNG), "image/png")}
+        ).status_code
+        == 403
+    )
+    sign_in(client, slack, "U0HELPER")
+    token = csrf_of(client.get("/admin"))
+    assert (
+        client.post(
+            "/admin/logo",
+            data={"_csrf": token},
+            files={"file": ("l.png", io.BytesIO(PNG), "image/png")},
+        ).status_code
+        == 403
+    )
+
+
+def test_logo_is_served_shown_and_put_on_the_bots_messages(client, slack):
+    sign_in(client, slack, "U0CREATOR")  # an admin at this point in the file
+    # the file name and declared type are ignored: the content decides
+    assert (
+        upload_logo(client, PNG, name="logo.exe").headers["location"]
+        == "/admin/s/features#logo"
+    )
+    version = settings.get("system.logo_version")
+    assert version
+
+    client.cookies.clear()  # Slack fetches it without signing in
+    served = client.get(f"/assets/logo?v={version}")
+    assert served.status_code == 200 and served.content == PNG
+    assert served.headers["content-type"] == "image/png"
+    assert served.headers["x-content-type-options"] == "nosniff"
+    assert (
+        "attachment"
+        in client.get("/assets/logo?download=1").headers["content-disposition"]
+    )
+    assert f"/assets/logo?v={version}" in client.get("/login").text
+
+    sign_in(client, slack, "U0CREATOR")  # an admin at this point in the file
+    assert f"/assets/logo?v={version}" in client.get("/admin").text
+
+    async def post(**kwargs):
+        from nephthys.utils.env import env
+
+        await env.slack_client.chat_postMessage(
+            channel="C0PUBLIC01", text="hi", **kwargs
+        )
+
+    slack.messages.clear()
+    run(client, post)
+    assert (
+        slack.messages[-1]["icon_url"] == f"https://testserver/assets/logo?v={version}"
+    )
+    # a message that picks its own name or picture keeps it
+    run(
+        client,
+        lambda: post(username="A Helper", icon_url="https://example.com/helper.png"),
+    )
+    assert slack.messages[-1]["icon_url"] == "https://example.com/helper.png"
+    api(client, "/admin/save", {"values": {"general.logo_on_messages": False}})
+    run(client, post)
+    assert "icon_url" not in slack.messages[-1]
+    api(client, "/admin/save", {"values": {"general.logo_on_messages": True}})
+
+
+def test_tickets_use_the_logo_and_removing_it_goes_back_to_normal(client, slack):
+    sign_in(client, slack, "U0CREATOR")  # an admin at this point in the file
+    version = settings.get("system.logo_version")
+    slack_event(
+        client,
+        {
+            "type": "message",
+            "channel": HELP,
+            "user": "U0ASKER",
+            "text": "logo question",
+            "ts": "1700009000.000100",
+            "channel_type": "channel",
+        },
+    )
+    wait_for(client, ticket_for, "1700009000.000100")
+    in_thread = [m for m in slack.messages if m.get("thread_ts") == "1700009000.000100"]
+    assert in_thread and in_thread[0]["icon_url"].endswith(f"/assets/logo?v={version}")
+
+    token = csrf_of(client.get("/admin/s/features"))
+    assert (
+        client.post(
+            "/admin/logo", data={"_csrf": token, "action": "remove"}
+        ).status_code
+        == 303
+    )
+    assert settings.get("system.logo_version") == ""
+    assert client.get("/assets/logo").status_code == 404
+    assert "/assets/logo" not in client.get("/admin").text

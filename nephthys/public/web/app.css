@@ -367,3 +367,19 @@ body.plain { background: var(--hc-surface); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ------------------------------------------------------------ logo */
+.brand img.logo, .card-brand img.logo { width: 40px; height: 40px; border-radius: var(--hc-radius-lg); object-fit: cover; }
+.logo-row { display: flex; gap: var(--hc-space-5); align-items: flex-start; flex-wrap: wrap; margin-bottom: var(--hc-space-4); }
+.logo-preview {
+  width: 96px; height: 96px; border-radius: var(--hc-radius-xl); object-fit: cover; flex: none;
+  background: var(--hc-background); border: var(--card-border); box-shadow: var(--hc-shadow-card);
+}
+.empty-logo { display: grid; place-items: center; font-family: var(--hc-font-display); font-size: 2.5rem; color: var(--hc-muted); border-style: dashed; box-shadow: none; }
+input[type="file"] { font: inherit; color: var(--hc-muted); max-width: 100%; }
+input[type="file"]::file-selector-button {
+  font: inherit; font-weight: var(--hc-weight-bold); margin-right: var(--hc-space-3);
+  padding: 7px 16px; border-radius: var(--hc-radius-pill);
+  border: 1.5px solid var(--hc-border); background: var(--hc-background); color: var(--hc-foreground); cursor: pointer;
+}
+input[type="file"]::file-selector-button:hover { background: var(--hc-surface-hover); }

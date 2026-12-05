@@ -15,6 +15,7 @@ from aiohttp import ClientSession
 from dotenv import load_dotenv
 from slack_sdk.web.async_client import AsyncWebClient
 
+from nephthys.config.logo import BrandedWebClient
 from nephthys.config.registry import key_for_attr
 from nephthys.config.render import message
 from nephthys.config.store import settings
@@ -102,7 +103,7 @@ class Environment:
     def slack_client(self) -> AsyncWebClient:
         token = settings.get("slack.bot_token")
         if self._slack_client is None or self._slack_client_token != token:
-            self._slack_client = AsyncWebClient(token=token)
+            self._slack_client = BrandedWebClient(token=token)
             self._slack_client_token = token
         return self._slack_client
 
