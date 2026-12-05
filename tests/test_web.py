@@ -1726,16 +1726,16 @@ def test_helpers_do_not_see_admin_settings_in_history(client, slack):
         "/admin/save",
         {
             "values": {
-                "passthrough.url": "https://private.example.com/hook",
+                "passthrough.url": "https://example.com/hook-7f3a",
                 "msg.feedback_thanks": "thanks a lot!",
             }
         },
     )
-    assert "private.example.com" in client.get("/admin/history").text
+    assert "hook-7f3a" in client.get("/admin/history").text
     sign_in(client, slack, "U0HELPER")
     for path in ("/admin/history", "/admin/history?q=passthrough", "/admin"):
         text = client.get(path).text
-        assert "private.example.com" not in text, path
+        assert "hook-7f3a" not in text, path
     assert "thanks a lot!" in client.get("/admin/history").text
 
 

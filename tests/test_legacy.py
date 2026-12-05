@@ -31,7 +31,9 @@ def old_env(monkeypatch):
         monkeypatch.setenv(key, value)
 
 
-async def test_without_secret_key_the_old_variables_still_run_the_bot(old_env, monkeypatch):
+async def test_without_secret_key_the_old_variables_still_run_the_bot(
+    old_env, monkeypatch
+):
     monkeypatch.delenv("SECRET_KEY")
     store = SettingsStore()
     assert await load_settings(store) == "legacy"
@@ -53,12 +55,16 @@ async def test_without_secret_key_or_old_variables_nothing_is_configured(monkeyp
 def test_unused_variables_are_listed_for_cleanup(old_env, monkeypatch):
     monkeypatch.setenv("HCA_CLIENT_ID", "x")
     names = unused_env_vars()
-    assert "SLACK_BOT_TOKEN" in names and "PROGRAM" in names and "HCA_CLIENT_ID" in names
+    assert (
+        "SLACK_BOT_TOKEN" in names and "PROGRAM" in names and "HCA_CLIENT_ID" in names
+    )
     assert "SECRET_KEY" not in names and "DATABASE_URL" not in names
 
 
 @pytest.mark.db
-async def test_adding_a_secret_key_copies_the_old_variables_into_the_database_once(old_env):
+async def test_adding_a_secret_key_copies_the_old_variables_into_the_database_once(
+    old_env,
+):
     import asyncpg
 
     conn = await asyncpg.connect(os.environ["DATABASE_URL"])
