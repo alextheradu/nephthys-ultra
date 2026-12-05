@@ -53,7 +53,7 @@ def reopen_blocks(text: str, ticket: Ticket) -> list[MessageBlock]:
         Section(text),
         Actions().add_element(
             Button(
-                text="Re-open thread",
+                text=env.transcript.reopen_button,
                 action_id="reopen-button",
                 value=f"{ticket.id}",
             )
@@ -122,9 +122,9 @@ async def delete_and_clean_up_ticket(ticket: Ticket):
 
 def get_question_message_link(ticket: Ticket) -> str:
     """Get the Slack message link to the original help message for the provided ticket"""
-    return f"https://hackclub.slack.com/archives/{env.slack_help_channel}/p{ticket.msg_ts.replace('.', '')}"
+    return env.message_link(env.slack_help_channel, ticket.msg_ts)
 
 
 def get_backend_message_link(ticket: Ticket) -> str:
     """Get the Slack message link to the backend ticket message for the provided ticket"""
-    return f"https://hackclub.slack.com/archives/{env.slack_ticket_channel}/p{ticket.ticket_ts.replace('.', '')}"
+    return env.message_link(env.slack_ticket_channel, ticket.ticket_ts)

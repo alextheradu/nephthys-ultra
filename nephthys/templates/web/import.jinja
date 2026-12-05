@@ -1,0 +1,57 @@
+{% extends "web/base.jinja" %}
+{% block title %}Import{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Import</h1><p>Bring in settings from an export file. You see exactly what will change before anything does.</p></div>
+{% if error %}<div class="banner bad" role="alert">{{ error }}</div>{% endif %}
+
+{% if not file_groups %}
+<form method="post" enctype="multipart/form-data" class="stack narrow-form">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  <label>Export file <input type="file" name="file" accept="application/json,.json" required></label>
+  <label>Passphrase <span class="hint">only if the file includes credentials</span><input type="password" name="passphrase" autocomplete="off"></label>
+  <button class="button primary" name="action" value="upload">Read the file</button>
+</form>
+{% else %}
+<form method="post" class="stack">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  {% if file_from %}<p class="note">File from <strong>{{ file_from }}</strong>, exported {{ file_date }}.</p>{% endif %}
+  <fieldset class="checks">
+    <legend>What to import</legend>
+    {% for id, title, description, default in groups if id in file_groups %}
+    <label class="check"><input type="checkbox" name="group_{{ id }}" value="1" {% if (chosen is defined and id in chosen) or (chosen is not defined and id not in ("channels", "credentials")) %}checked{% endif %}>
+      <span><strong>{{ title }}</strong><br><span class="hint">{{ description }}</span></span></label>
+    {% endfor %}
+  </fieldset>
+  <fieldset class="checks">
+    <legend>Macros and tags already here</legend>
+    <label class="check"><input type="radio" name="mode" value="merge" {% if not replace %}checked{% endif %}><span><strong>Keep them</strong><br><span class="hint">Add and update from the file; delete nothing.</span></span></label>
+    <label class="check"><input type="radio" name="mode" value="replace" {% if replace %}checked{% endif %}><span><strong>Replace them</strong><br><span class="hint">Delete macros and tags that are not in the file.</span></span></label>
+  </fieldset>
+  <div class="row"><button class="button {{ '' if plan else 'primary' }}" name="action" value="preview">Show what would change</button>
+  <a class="button" href="/admin/import">Start over</a></div>
+
+  {% if plan %}
+  <section class="settings-section">
+    <h2>What will change</h2>
+    {% if plan.empty %}<p class="empty-note">Nothing: this instance already matches the file.</p>{% endif %}
+    {% for s in plan.settings %}
+    <article class="change"><header><strong>{{ s.label }}</strong> <span class="muted">{{ s.section }}</span></header>
+      <div class="diff"><div class="diff-old"><span class="diff-tag">Now</span><pre>{% if s.old is string %}{{ s.old }}{% else %}{{ s.old | tojson }}{% endif %}</pre></div>
+      <div class="diff-new"><span class="diff-tag">After import</span><pre>{% if s.new is string %}{{ s.new }}{% else %}{{ s.new | tojson }}{% endif %}</pre></div></div></article>
+    {% endfor %}
+    {% if plan.macros_upsert %}<p><strong>Macros added or updated:</strong> {% for m in plan.macros_upsert %}<code>?{{ m.name }}</code> {% endfor %}</p>{% endif %}
+    {% if plan.macros_delete %}<p class="bad-text"><strong>Macros deleted:</strong> {% for m in plan.macros_delete %}<code>?{{ m }}</code> {% endfor %}</p>{% endif %}
+    {% if plan.team_tags_add %}<p><strong>Team tags added:</strong> {{ plan.team_tags_add | join(", ") }}</p>{% endif %}
+    {% if plan.team_tags_delete %}<p class="bad-text"><strong>Team tags deleted:</strong> {{ plan.team_tags_delete | join(", ") }}</p>{% endif %}
+    {% if plan.category_tags_upsert %}<p><strong>Category tags added or updated:</strong> {{ plan.category_tags_upsert | map(attribute="name") | join(", ") }}</p>{% endif %}
+    {% if plan.category_tags_delete %}<p class="bad-text"><strong>Category tags deleted:</strong> {{ plan.category_tags_delete | join(", ") }}</p>{% endif %}
+    {% if plan.skipped %}
+    <details open><summary>Skipped ({{ plan.skipped | length }})</summary>
+      <ul>{% for key, why in plan.skipped %}<li><code>{{ key }}</code>: {{ why }}</li>{% endfor %}</ul></details>
+    {% endif %}
+    {% if not plan.empty %}<button class="button primary" name="action" value="apply">Import these changes</button>{% endif %}
+  </section>
+  {% endif %}
+</form>
+{% endif %}
+{% endblock %}

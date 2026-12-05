@@ -4,6 +4,7 @@ from typing import Any
 
 from slack_sdk.errors import SlackApiError
 
+from nephthys.config.store import settings
 from nephthys.utils.env import env
 
 # Users we've already confirmed are full members (or just promoted), so we
@@ -45,6 +46,8 @@ async def _promote(user_id: str, channel: str, thread_ts: str):
 
 def maybe_promote(event: dict[str, Any]):
     """Fire-and-forget: promote the sender from MCG to full member if they aren't one yet."""
+    if not settings.get("feature.promote_guests"):
+        return
     user_id = event.get("user")
     if not user_id or user_id in _full_members or user_id in _in_flight:
         return

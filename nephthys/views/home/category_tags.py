@@ -7,12 +7,13 @@ from blockkit import Section
 
 from nephthys.database.tables import CategoryTag
 from nephthys.database.tables import User
+from nephthys.utils.permissions import can_edit_tags
 from nephthys.views.home import AppHomeView
 from nephthys.views.home.components.header import get_header_components
 
 
 async def get_category_tags_view(user: User | None) -> dict:
-    is_admin = bool(user and user.admin)
+    is_admin = can_edit_tags(user)
 
     header = get_header_components(user, AppHomeView.CATEGORY_TAGS)
 

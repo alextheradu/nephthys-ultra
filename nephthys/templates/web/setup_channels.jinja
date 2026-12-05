@@ -1,0 +1,22 @@
+{% extends "web/plain.jinja" %}
+{% block title %}Channels{% endblock %}
+{% block card %}
+<h1>Choose the channels</h1>
+<p>Paste a channel ID or a link to the channel (right-click a channel in Slack, <em>Copy link</em>). The bot joins public channels itself; invite it to private ones first.</p>
+<form method="post" class="stack">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  {% for key, label, help, required in fields %}
+  <label>{{ label }}{% if not required %} <span class="hint">optional</span>{% endif %}
+    <input type="text" name="{{ key }}" value="{{ values[key] }}" {% if required %}required{% endif %} placeholder="C0123456789" {% if errors[key] %}aria-invalid="true"{% endif %}>
+    <span class="hint">{{ help }}</span>
+    {% if errors[key] %}<span class="field-error">{{ errors[key] }}</span>{% endif %}
+  </label>
+  {% endfor %}
+  <label>Maintainer <span class="hint">optional</span>
+    <input type="text" name="people.maintainer" value="{{ values['people.maintainer'] }}" placeholder="U0123456789" {% if errors['people.maintainer'] %}aria-invalid="true"{% endif %}>
+    <span class="hint">Slack member ID of the person to mention when something goes wrong.</span>
+    {% if errors['people.maintainer'] %}<span class="field-error">{{ errors['people.maintainer'] }}</span>{% endif %}
+  </label>
+  <button class="button primary wide">Check and continue</button>
+</form>
+{% endblock %}

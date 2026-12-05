@@ -12,7 +12,7 @@ async def backend_message_blocks(
     current_category_tag_id: int | None = None,
     reopened_by: User | None = None,
 ) -> list[dict]:
-    thread_url = f"https://hackclub.slack.com/archives/{env.slack_help_channel}/p{msg_ts.replace('.', '')}"
+    thread_url = env.message_link(env.slack_help_channel, msg_ts)
     if current_category_tag_id is not None:
         options = [
             {

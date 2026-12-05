@@ -1,0 +1,19 @@
+{% extends "web/base.jinja" %}
+{% block title %}Export{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Export</h1><p>Download settings as a file, to import into another instance or keep as a backup.</p></div>
+{% if error %}<div class="banner bad" role="alert">{{ error }}</div>{% endif %}
+<form method="post" class="stack narrow-form">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  <fieldset class="checks">
+    <legend>What to include</legend>
+    {% for id, title, description, default in groups %}
+    <label class="check"><input type="checkbox" name="group_{{ id }}" value="1" {% if (ticked is none and default) or (ticked is not none and id in ticked) %}checked{% endif %} {% if id == "credentials" %}data-reveals="#passphrase-row"{% endif %}>
+      <span><strong>{{ title }}</strong><br><span class="hint">{{ description }}</span></span></label>
+    {% endfor %}
+  </fieldset>
+  <label id="passphrase-row" hidden>Passphrase for the credentials <span class="hint">at least 8 characters; you need it again to import</span>
+    <input type="password" name="passphrase" autocomplete="new-password" minlength="8"></label>
+  <button class="button primary">Download export file</button>
+</form>
+{% endblock %}

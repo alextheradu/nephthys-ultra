@@ -11,3 +11,9 @@ wheels/
 
 # Development files
 /data/
+
+# Not needed in the image
+tests/
+docs/
+.github/
+orchard/

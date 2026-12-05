@@ -4,33 +4,25 @@ from secrets import token_urlsafe
 from typing import Any
 from urllib.parse import urlparse
 
-import jinja2
 from starlette.requests import Request
 from starlette.responses import Response
-from starlette.templating import Jinja2Templates
 
 from nephthys.database.tables import APIKey
 from nephthys.database.tables import User
-from nephthys.utils.env import env
-from nephthys.utils.env import TEMPLATES_DIR
 
-jinja_env = jinja2.Environment(
-    loader=jinja2.FileSystemLoader(TEMPLATES_DIR),
-    autoescape=jinja2.select_autoescape(["html", "jinja"]),
-)
-templates = Jinja2Templates(env=jinja_env)
+
+def _render(req: Request, template: str, status_code: int = 200, **context: Any):
+    from nephthys.web.core import render
+
+    return render(req, template, context.pop("user", None), status_code, **context)
 
 
 def you_must_be_logged_in(req: Request):
-    return templates.TemplateResponse(
-        req, "you_must_be_logged_in.jinja", status_code=401
-    )
+    return _render(req, "you_must_be_logged_in.jinja", status_code=401)
 
 
 def app_context() -> dict[str, Any]:
-    return {
-        "app_title": env.app_title,
-    }
+    return {}
 
 
 def bad_request(message: str) -> Response:
@@ -49,16 +41,9 @@ def is_same_origin_request(req: Request) -> bool:
 
 
 async def get_logged_in_user(req: Request) -> User | None:
-    session_user_id = req.session.get("user_id")
-    if not session_user_id:
-        return None
-    user = await User.objects().get(User.id == session_user_id)
-    if not user:
-        logging.warning(
-            f"User accessed site with invalid session user_id={session_user_id}"
-        )
-        req.session.clear()
-    return user
+    from nephthys.web.core import current_user
+
+    return await current_user(req)
 
 
 async def lobby(req: Request):
@@ -66,7 +51,7 @@ async def lobby(req: Request):
         "user": await get_logged_in_user(req),
         **app_context(),
     }
-    return templates.TemplateResponse(req, "lobby.jinja", context=context)
+    return _render(req, "lobby.jinja", **context)
 
 
 async def api_keys(req: Request):
@@ -81,13 +66,19 @@ async def api_keys(req: Request):
         "api_keys": user_api_keys,
         **app_context(),
     }
-    return templates.TemplateResponse(req, "api_keys.jinja", context=context)
+    return _render(req, "api_keys.jinja", **context)
 
 
 async def create_api_key(req: Request):
     user = await get_logged_in_user(req)
     if not user:
         return you_must_be_logged_in(req)
+    from nephthys.web.core import csrf_ok
+
+    if not await csrf_ok(req):
+        return bad_request(
+            "your session expired. go back, reload the page and try again."
+        )
     form_data = await req.form()
     label = form_data.get("label")
 
@@ -141,9 +132,7 @@ async def create_api_key(req: Request):
         "api_key": api_key,
         **app_context(),
     }
-    return templates.TemplateResponse(
-        req, "api_key_created.jinja", context=context, status_code=201
-    )
+    return _render(req, "api_key_created.jinja", status_code=201, user=user, **context)
 
 
 async def delete_api_key(req: Request):

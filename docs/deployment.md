@@ -1,110 +1,95 @@
-# Deploying Nephthys on Hack Club Coolify
+# Deploying Nephthys on Hack Club Orchard
 
-Here's a mostly-complete guide to deploying a new instance of Nephthys on the Hack Club Coolify.
+A new instance takes a few minutes and no environment variables typed by hand.
+After it is deployed, everything is configured in the bot's own web UI.
 
-You can also follow it to deploy Nephthys elsewhere, but you'll have to replace the Coolify-specific steps with writing docker compose files, or whatever else floats your boat.
+## 1. Deploy the template
 
-## Deploying the database to Coolify
+The template lives in [`orchard/template.yml`](../orchard/template.yml). If it
+is not in your Orchard organisation's template list yet, add it once (Templates,
+New template, paste the file).
 
-1. Navigate to the Nephthys project on the Hack Club HQ Coolify
-2. Navigate to the Production environment and add a new resource
-3. To add the database, select **PostgreSQL**
-4. Select the **coolify-app-server-b** server (as it's currently recommended)
-5. Select standard PostgreSQL
-6. Update the database name to something useful like "Flavorbase" or "Construct Data". Perhaps add a description too.
-7. You'll need the **Postgres URL (internal)** later, so write it down or idk, keep the tab open or something
-8. You can start the database now, or later. Just don't forget to do it
+Then deploy it and fill in:
 
-## Deploying Nephthys to Coolify
+| Field | What to put |
+| --- | --- |
+| App name | Anything, for example `flavortown-help` |
+| Domain | Where the bot will live, for example `flavortown-help.hackclub.app` |
+| Setup password | A password you make up. You need it in step 2, and again if you ever use the repair page |
+| Secret key | Leave empty: one is generated |
 
-1. In the same Production environment, add a new application
-2. Select **Private Repository (with GitHub App)** (this ensures auto-deploys work)
-3. Select the **coolify-app-server-b** server (to match the database)
-4. Use the **coolify-hackclub** GitHub app (because everyone else uses it, I guess)
-5. Select the **nephthys** repository
-6. Select **Dockerfile** as the Build Pack
+The template creates a Postgres database, the bot (one replica) and the public
+address, and wires them together.
 
-   ![Screenshot of the Coolify UI](deployment-1.png)
+The image comes from GitHub's container registry, published by the
+[Publish image](../.github/workflows/image.yml) workflow on every push to
+`main`. If you run a fork, change the image in the template to your fork's.
 
-7. Update the name and description to be descriptive
-8. Update the domain to be a custom one you've set up on [hackclub/dns](https://github.com/hackclub/dns) (it should be `[something].nephthys.hackclub.com`) (or leave the ugly default domain)
-9. Environment variables! We'll set them later
+## 2. Run the setup wizard
 
-## Creating the Slack app
+Open the domain. The wizard asks for:
 
-Note: These steps have to be done by a Workspace Admin (otherwise it will be unable to fully delete threads in the tickets channel).
+1. **The setup password** from step 1.
+2. **A Slack app.** Either paste an app configuration token and let Nephthys
+   create and install the app, or copy the manifest it shows into
+   [api.slack.com/apps](https://api.slack.com/apps) and paste the tokens back.
+   A workspace admin should install the app, or deleting threads will need
+   Prometheus.
+3. **Channels.** The help channel, a private tickets channel and the team
+   channel. The bot joins public channels by itself; invite it to private ones
+   first.
+4. **You.** Sign in with Slack, and you are the first admin.
 
-1. Go to <https://api.slack.com/apps>
-2. Create New App > From a manifest
-3. Select YAML. Paste the [manifest.yml](../manifest.yml) file (but don't submit it yet)
-4. Update the `https://nephthys.hackclub.com/` URLs in the manifest to match the bot's domain (see above), and update the `name`, `description`, and bot user's `display_name`.
-5. Review the app's permissions and authorise it
-6. Click **OAuth & Permissions** in the sidebar, and hit **Install to Hack Club**
+The bot is live as soon as the wizard finishes.
 
-## Setting environment variables
+## Updating
 
-1. Go back to the Nephthys resource you created in Coolify, and click on **Configuration** > **Environment Variables**. Click **Developer view** (production environment variables) to make it easier to add all the variables.
-2. Add the required environment variables (see [.env.sample](../.env.sample) for an up-to-date list of environment variables):
+Restart the deployment in Orchard. It pulls the newest image, and database
+migrations run on start.
 
-   ```bash
-   # Keep these as they are
-   ENVIRONMENT="production"
-   PORT=3000
-   # Copy these from the Slack bot OAuth & Permissions screen
-   SLACK_USER_TOKEN="xoxp-..."
-   SLACK_BOT_TOKEN="xoxb-..."
-   # Slack bot basic information screen
-   SLACK_SIGNING_SECRET="..."
-   # This should probably be your Slack ID
-   SLACK_MAINTAINER_ID="U..."
-   # Channels that will be used by the bot
-   SLACK_HEARTBEAT_CHANNEL="C..."
-   SLACK_TICKET_CHANNEL="C..."
-   SLACK_BTS_CHANNEL="C..."
-   SLACK_HELP_CHANNEL="C..."
-   # Copy this from the PostgreSQL resource you created earlier
-   DATABASE_URL="postgres://postgres:blahblah@somewhere:5432/postgres"
-   # Pick a transcript from the transcripts/ folder (your event will probably have its own)
-   PROGRAM="help"
-   # Choose a title to be shown to helpers at the top of the App Home
-   APP_TITLE="Heidi the Assistant"
-   # Set this to the URL where the bot will be hosted
-   BASE_URL="https://summer.nephthys.hackclub.com"
-   ```
+## If something goes wrong
 
-3. There's some optional environment variables that are recommended to set:
+- **Locked out, or Slack says the token is invalid:** open `/setup/repair` and
+  enter the setup password. From there you can replace any Slack credential,
+  see the manifest the Slack app needs, and make yourself an admin again.
+- **The bot is not answering:** the Status page shows whether Slack is
+  connected, which channels the bot is missing from, and the recent log.
+- **Never change `SECRET_KEY`.** It encrypts the tokens stored in the
+  database. If it is lost, the tokens have to be entered again on the repair
+  page; nothing else is lost.
 
-   ```bash
-   # Hack Club AI API key for ticket titles, category tags and credit decisions (highly recommended)
-   AI_API_KEY="sk-hc-v1-..."
-   # Socket Mode: no public request URL needed (create an app-level token with connections:write)
-   SLACK_APP_TOKEN="xapp-..."
-   # Audited message/thread deletion for ?threadrip and ?deleteop (falls back to SLACK_USER_TOKEN admin)
-   PROMETHEUS_API_KEY="..."
-   # Max tickets listed in the daily summary (default 50)
-   DAILY_SUMMARY_MAX_TICKETS=12
-   # Set the log level (defaults to "WARNING" in production)
-   LOG_LEVEL="INFO"
-   # Allow the poster of a question to give feedback after their ticket is resolved
-   # Feedback is stored in the "Feedback" table. Disabled by default.
-   ENABLE_FEEDBACK=true
-   ```
+## Upgrading an instance from before the web UI
 
-   For a full list of configuration options available (including changing the LLM provider), see [configuration.md](configuration.md).
+Older instances were configured with about 35 environment variables and a
+transcript class in the code. After updating to this version they keep running
+from those environment variables (tokens, channels, feature switches), with the
+web UI off, until you opt in. One thing changes straight away: the per-program
+transcripts are gone from the code, so **the bot's messages become the generic
+ones as soon as the instance updates.** Opt in to get them back under your
+control:
 
-4. Don't forget to click **Save All Environment Variables**
+The Lobby (API key self-service) used Hack Club Auth and is off until you opt
+in; existing API keys keep working.
 
-## Some final pre-requisites
+1. Add `SECRET_KEY` (a long random string) and `SETUP_PASSWORD` to the
+   deployment and restart.
+2. On that first start the old environment variables are copied into the
+   database: tokens, channels, feature switches and numbers.
+3. Open `/setup/repair`, enter the setup password, and:
+   - paste the Slack app's client ID and client secret (Basic Information), so
+     Sign in with Slack works;
+   - copy the manifest shown there into the Slack app's App Manifest page, so
+     it gains the sign-in redirect URL and the message shortcuts;
+   - make yourself an admin if you are not the old `SLACK_MAINTAINER_ID`.
+4. The Status page then lists the old environment variables you can delete.
 
-1. Add the bot to the BTS channel, help channel, tickets channel, and heartbeat channel
-2. Add the user who authorised the bot (probably you!) to (at least) the tickets channel
-3. Ensure your DNS PR has been made and merged (if applicable)
-4. You can also set a profile picture for the Slack bot in the Slack app settings at this point
-5. The database should be started by this point
+Then put your wording back on the Messages page, re-create any
+program-specific macros (`?shipwrights`, `?hackatime`, `?fraud` and `?identity`
+are no longer built in) on the Macros page, and export the result so the next
+instance can import it.
 
-## Deploying
+## Running somewhere other than Orchard
 
-1. Press **Deploy** on the new Nephthys resource in Coolify
-2. It will take some time to build, deploy, and start
-3. You should see a message in the heartbeats channel and the bot should respond to messages in the help channel
-   - If it isn't responding to anything, check the logs in Coolify for errors, and double-check all the URLs in the Slack app settings are valid
+Any host that can run the Docker image next to a Postgres database works. Set
+`DATABASE_URL`, `SECRET_KEY` and `SETUP_PASSWORD`, expose port 3000 over HTTPS,
+run a single replica, and open the site.

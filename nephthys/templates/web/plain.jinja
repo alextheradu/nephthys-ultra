@@ -1,0 +1,19 @@
+{% extends "web/base.jinja" %}
+{% block body_class %}plain{% endblock %}
+{% block shell %}
+<main class="card-page">
+  <div class="card">
+    <div class="card-brand">{{ app_title }}</div>
+    {% if step is defined and step %}
+    <ol class="steps" aria-label="Setup progress">
+      <li class="{{ 'done' if step > 1 else 'now' }}">Slack app</li>
+      <li class="{{ 'done' if step > 2 else ('now' if step == 2 else '') }}">Channels</li>
+      <li class="{{ 'now' if step == 3 else '' }}">Finish</li>
+    </ol>
+    {% endif %}
+    {% if error %}<div class="banner bad" role="alert">{{ error }}</div>{% endif %}
+    {% if notice %}<div class="banner good">{{ notice }}</div>{% endif %}
+    {% block card %}{% endblock %}
+  </div>
+</main>
+{% endblock %}

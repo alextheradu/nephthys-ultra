@@ -5,16 +5,20 @@ ADD . /app
 
 WORKDIR /app
 
-RUN apt-get update
-RUN apt-get install -y curl libatomic1
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl libatomic1 \
+    && rm -rf /var/lib/apt/lists/*
 
 RUN uv python install
-RUN uv sync --frozen
+RUN uv sync --frozen --no-dev
 
 EXPOSE 3000
 
+# Shown on the Status page so you can tell which version an instance runs
+ARG SOURCE_COMMIT=""
+ENV SOURCE_COMMIT=$SOURCE_COMMIT
 ENV PATH="/app/.venv/bin:$PATH"
 
 CMD ["./entrypoint.sh"]
 
-HEALTHCHECK --start-period=5s CMD curl --fail http://localhost:3000/health | grep -E '"healthy":\s*true' || exit 1
+HEALTHCHECK --start-period=20s CMD curl --fail http://localhost:3000/health | grep -E '"healthy":\s*true' || exit 1

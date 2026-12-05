@@ -2,11 +2,9 @@ import asyncio
 import logging
 
 from slack_sdk.errors import SlackApiError
-from slack_sdk.web.async_client import AsyncWebClient
 
 from nephthys.utils.env import env
 
-client = AsyncWebClient(token=env.slack_bot_token)
 
 delete_queue = asyncio.Queue()
 
@@ -22,7 +20,7 @@ async def process_queue():
     while True:
         channel_id, message_ts = await delete_queue.get()
         try:
-            await client.chat_delete(
+            await env.slack_client.chat_delete(
                 channel=channel_id,
                 ts=message_ts,
                 as_user=True,
@@ -80,7 +78,9 @@ async def add_thread_to_delete_queue(channel_id: str, thread_ts: str):
         )
         return
     await delete_queue.put((channel_id, thread_ts))
-    messages = await client.conversations_replies(channel=channel_id, ts=thread_ts)
+    messages = await env.slack_client.conversations_replies(
+        channel=channel_id, ts=thread_ts
+    )
     msgs = messages.get("messages", [])
     if not msgs:
         return

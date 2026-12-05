@@ -1,6 +1,7 @@
 from piccolo.columns import Boolean
 from piccolo.columns import Bytea
 from piccolo.columns import ForeignKey
+from piccolo.columns import Integer
 from piccolo.columns import LazyTableReference
 from piccolo.columns import M2M
 from piccolo.columns import OnDelete
@@ -30,6 +31,9 @@ class User(Table, tablename="User"):
     username = Text(null=True)
     admin = Boolean(default=False)
     helper = Boolean(default=False)
+    # Why this user is an admin: "setup", "maintainer", "promoted", "channel creator",
+    # "channel manager" or "existing". Null for non-admins.
+    admin_source = Text(null=True, db_column_name="adminSource")
     app_home_last_view = Text(null=True, db_column_name="appHomeLastView")
 
     team_tag_subscriptions = M2M(table_ref("UserTagSubscription"))
@@ -189,6 +193,10 @@ class Macro(Table, tablename="Macro"):
     can_run_on_closed = Boolean(default=False, db_column_name="canRunOnClosed")
     post_as_helper = Boolean(default=False, db_column_name="postAsHelper")
     program = Text(null=True)
+    enabled = Boolean(default=True)
+    # Other names the macro answers to, separated by spaces
+    aliases = Text(default="")
+    sort_order = Integer(default=0, db_column_name="sortOrder")
     created_at = Timestamptz(default=TimestamptzNow(), db_column_name="createdAt")
 
 
@@ -202,3 +210,47 @@ class APIKey(Table, tablename="api_key"):
     api_key_hash = Bytea(unique=True)
     api_key_censored = Text()
     created_at = Timestamptz(default=TimestamptzNow())
+
+
+class Setting(Table, tablename="Setting"):
+    """One configured setting. Values are JSON; secrets are encrypted first."""
+
+    key = Text(primary_key=True)
+    value = Text()
+    updated_at = Timestamptz(default=TimestamptzNow(), db_column_name="updatedAt")
+    updated_by = ForeignKey(
+        references=User,
+        db_column_name="updatedById",
+        null=True,
+        on_delete=OnDelete.set_null,
+    )
+
+
+class ConfigChange(Table, tablename="ConfigChange"):
+    """The history of configuration changes. Secret values are never stored here."""
+
+    id = Serial(primary_key=True, unique=True)
+    # A setting key, or "macro:<name>", "tag:<name>", "user:<slack id>", "message:<ts>"
+    key = Text()
+    old_value = Text(null=True, db_column_name="oldValue")
+    new_value = Text(null=True, db_column_name="newValue")
+    user = ForeignKey(
+        references=User,
+        db_column_name="userId",
+        null=True,
+        on_delete=OnDelete.set_null,
+    )
+    source = Text(default="ui")
+    created_at = Timestamptz(default=TimestamptzNow(), db_column_name="createdAt")
+
+
+class PassthroughLog(Table, tablename="PassthroughLog"):
+    """Recent requests forwarded to the passthrough URL."""
+
+    id = Serial(primary_key=True, unique=True)
+    kind = Text()
+    identifier = Text(default="")
+    status = Integer(null=True)
+    error = Text(null=True)
+    duration_ms = Integer(default=0, db_column_name="durationMs")
+    created_at = Timestamptz(default=TimestamptzNow(), db_column_name="createdAt")
