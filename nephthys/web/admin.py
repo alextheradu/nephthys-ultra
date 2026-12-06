@@ -1130,6 +1130,7 @@ async def status_page(req: Request, user: User) -> Response:
         events=state["events"],
         help_channel=settings.get("channels.help"),
         mcp_enabled=settings.get("feature.mcp"),
+        mcp_write=settings.get("feature.mcp_write"),
         mcp_token_set=bool(settings.get("system.mcp_token_hash")),
         mcp_url=f"{settings.get('system.base_url')}/mcp",
     )

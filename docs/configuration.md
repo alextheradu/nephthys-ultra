@@ -100,8 +100,14 @@ claude mcp add --transport http nephthys https://your-bot/mcp --header "Authoriz
 
 The assistant can then read status, logs, settings (never secrets), recent
 changes, the FAQ and what Slack has been sending, and can ask the bot to
-reconnect to Slack. It cannot change settings. The token is shown once; replace
-or revoke it on the Status page, or switch the whole thing off in Features.
+reconnect to Slack. The token is shown once; replace or revoke it on the Status
+page, or switch the whole thing off in Features.
+
+By default it cannot change settings. To allow that, switch on **Let AI tools
+change settings** in Features. The assistant can then change and reset any
+setting except secrets (tokens, keys), which stay in the web UI. Treat the
+token like an admin password while this is on: changes are recorded in History
+with the source `mcp` and can be rolled back there.
 
 ## Environment variables
 

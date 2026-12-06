@@ -4,8 +4,9 @@
 #
 # It is off by default. An admin switches it on and creates a token on the
 # Status page; every request must carry that token. Tools only read, apart
-# from two harmless actions (reconnect to Slack, re-read the FAQ). Secrets are
-# never returned.
+# from two harmless actions (reconnect to Slack, re-read the FAQ), unless an
+# admin also switches on "feature.mcp_write": then settings can be changed and
+# reset too (never secrets or internal bookkeeping). Secrets are never returned.
 import hashlib
 import hmac
 import json
@@ -24,7 +25,9 @@ from starlette.responses import Response
 from nephthys import runtime
 from nephthys.config.legacy import legacy_mode
 from nephthys.config.registry import REGISTRY
+from nephthys.config.registry import SECTIONS
 from nephthys.config.store import settings
+from nephthys.config.store import SettingsInvalid
 from nephthys.database.rows import named
 from nephthys.utils.env import env
 
@@ -394,6 +397,84 @@ async def reconnect_slack(arguments: dict[str, Any]) -> Any:
     }
 
 
+# ---------------------------------------------------------------- writing
+WRITE_OFF = (
+    "Changing settings from here is switched off. An admin can switch on "
+    "'Let AI tools change settings' under Features in the bot's web UI."
+)
+
+
+def _refusal(key: Any) -> str | None:
+    """Why this setting may not be changed from here, or None if it may."""
+    defn = REGISTRY.get(key) if isinstance(key, str) else None
+    if defn is None:
+        return "Unknown setting"
+    if SECTIONS[defn.section].hidden:
+        return "Internal setting, not changeable"
+    if defn.secret:
+        return "Secrets can only be changed in the web UI"
+    return None
+
+
+def _shown(keys: set[str]) -> dict[str, Any]:
+    return {key: settings.get(key) for key in sorted(keys)}
+
+
+@tool(
+    "set_settings",
+    "Change one or more settings. Either all are stored or none. Keys are the "
+    "ones the `settings` tool lists; read the current value there first. Values "
+    "are validated, and a rejected value comes back with the reason. Secrets and "
+    "internal settings cannot be changed here. Every change is recorded in "
+    "History (source 'mcp') and can be rolled back in the web UI. Only works "
+    "when an admin has switched on 'Let AI tools change settings'.",
+    {
+        "values": {
+            "type": "object",
+            "description": "Setting key to new value, for example "
+            '{"stale.days": 10, "feature.faq_matching": false}.',
+        }
+    },
+)
+async def set_settings(arguments: dict[str, Any]) -> Any:
+    if not settings.get("feature.mcp_write"):
+        return {"ok": False, "error": WRITE_OFF}
+    values = arguments.get("values")
+    if not isinstance(values, dict) or not values:
+        return {"ok": False, "error": "Pass 'values': an object of key to new value."}
+    errors = {str(k): r for k in values if (r := _refusal(k))}
+    if errors:
+        return {"ok": False, "errors": errors}
+    changes: dict[str, Any] = {}
+    for key, value in values.items():
+        if REGISTRY[key].type == "json" and not isinstance(value, dict):
+            return {"ok": False, "errors": {key: "Must be a JSON object"}}
+        changes[key] = value
+    try:
+        changed = await settings.set_many(changes, user_id=None, source="mcp")
+    except SettingsInvalid as e:
+        return {"ok": False, "errors": e.errors}
+    return {"ok": True, "changed": _shown(changed)}
+
+
+@tool(
+    "reset_settings",
+    "Put settings back to their defaults. Same limits as `set_settings`.",
+    {"keys": {"type": "array", "items": {"type": "string"}}},
+)
+async def reset_settings(arguments: dict[str, Any]) -> Any:
+    if not settings.get("feature.mcp_write"):
+        return {"ok": False, "error": WRITE_OFF}
+    keys = arguments.get("keys")
+    if not isinstance(keys, list) or not keys:
+        return {"ok": False, "error": "Pass 'keys': a list of setting keys."}
+    errors = {str(k): r for k in keys if (r := _refusal(k))}
+    if errors:
+        return {"ok": False, "errors": errors}
+    changed = await settings.reset(keys, user_id=None, source="mcp")
+    return {"ok": True, "reset": _shown(changed)}
+
+
 # ---------------------------------------------------------------- protocol
 def _result(request_id: Any, result: Any) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": request_id, "result": result}
@@ -430,8 +511,15 @@ async def _handle(message: Any) -> dict[str, Any] | None:
                 "serverInfo": {"name": "nephthys", "version": "1"},
                 "instructions": (
                     f"Debug access to the Nephthys Slack help bot '{settings.get('general.app_title')}'. "
-                    "Call `status` first, then `logs` with level='problems'. Settings can be read "
-                    "but not changed here; point the user at the bot's web UI to change them."
+                    "Call `status` first, then `logs` with level='problems'. "
+                    + (
+                        "Settings can be changed with `set_settings` and `reset_settings` "
+                        "(not secrets); say what you changed."
+                        if settings.get("feature.mcp_write")
+                        else "Settings can be read but not changed here: an admin first has to "
+                        "switch on 'Let AI tools change settings' under Features in the bot's "
+                        "web UI."
+                    )
                 ),
             },
         )

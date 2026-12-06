@@ -51,7 +51,7 @@
 
 <section class="settings-section" id="mcp">
   <h2>Debug access for AI tools</h2>
-  <p>Lets an AI assistant such as Claude Code look at this instance to help you debug it: status, logs, settings (never secrets), recent changes. It cannot change settings. It works over MCP at <code>{{ mcp_url }}</code>.</p>
+  <p>Lets an AI assistant such as Claude Code look at this instance to help you debug it: status, logs, settings (never secrets), recent changes. {% if mcp_write %}It can also change settings (never secrets), because <strong>Let AI tools change settings</strong> is on in Features.{% else %}It cannot change settings unless you switch on <strong>Let AI tools change settings</strong> in Features.{% endif %} It works over MCP at <code>{{ mcp_url }}</code>.</p>
   <p>
     {% if mcp_enabled and mcp_token_set %}<span class="status-pill good"><span class="dot" aria-hidden="true"></span>On, with a token</span>
     {% elif mcp_token_set %}<span class="status-pill bad"><span class="dot" aria-hidden="true"></span>Switched off in Features</span>
@@ -62,7 +62,7 @@
     {% if mcp_token_set %}<button type="button" class="button danger" data-mcp-token="revoke">Revoke the token</button>{% endif %}
   </div>
   <div id="mcp-result" hidden>
-    <p class="banner warn">Copy this now: the token is not shown again. Anyone with it can read this instance's logs and settings.</p>
+    <p class="banner warn">Copy this now: the token is not shown again. Anyone with it can read this instance's logs and settings{% if mcp_write %}, and change settings{% endif %}.</p>
     <p>Run this once in a terminal to connect Claude Code:</p>
     <div class="code-block"><button type="button" class="button small copy" data-copy="#mcp-command">Copy</button><pre id="mcp-command"></pre></div>
   </div>

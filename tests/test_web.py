@@ -2419,6 +2419,56 @@ def test_mcp_tools_show_the_instance_and_never_a_secret(client, slack):
         assert secret not in seen, secret
 
 
+def test_mcp_changes_settings_only_when_an_admin_allows_it(client, slack):
+    token = fresh_token(client, slack)
+    before = settings.get("stale.days")
+    refused = call_tool(client, token, "set_settings", values={"stale.days": 11})
+    assert refused["ok"] is False and "switched off" in refused["error"]
+    assert (
+        call_tool(client, token, "reset_settings", keys=["stale.days"])["ok"] is False
+    )
+    assert settings.get("stale.days") == before
+    hello = rpc(client, token, "initialize", {}).json()["result"]["instructions"]
+    assert "not changed" in hello
+
+    sign_in(client, slack, "U0CREATOR")
+    api(client, "/admin/save", {"values": {"feature.mcp_write": True}})
+    client.cookies.clear()
+    hello = rpc(client, token, "initialize", {}).json()["result"]["instructions"]
+    assert "set_settings" in hello
+
+    done = call_tool(client, token, "set_settings", values={"stale.days": 11})
+    assert done == {"ok": True, "changed": {"stale.days": 11}}
+    assert settings.get("stale.days") == 11
+    latest = call_tool(client, token, "history", key_contains="stale.days")[0]
+    assert latest["source"] == "mcp" and latest["new"] == "11"
+
+    # all or nothing, with the reason for each rejected key
+    bad = call_tool(
+        client,
+        token,
+        "set_settings",
+        values={"stale.days": "soon", "feature.faq_matching": False},
+    )
+    assert bad["ok"] is False and "stale.days" in bad["errors"]
+    assert settings.get("stale.days") == 11
+    for key, value in (
+        ("slack.bot_token", "xoxb-stolen"),
+        ("system.mcp_token_hash", "x"),
+        ("system.base_url", "https://evil.example"),
+        ("no.such.setting", 1),
+    ):
+        bad = call_tool(client, token, "set_settings", values={key: value})
+        assert bad["ok"] is False and key in bad["errors"], key
+        bad = call_tool(client, token, "reset_settings", keys=[key])
+        assert bad["ok"] is False and key in bad["errors"], key
+    assert settings.get("slack.bot_token") != "xoxb-stolen"
+
+    reset = call_tool(client, token, "reset_settings", keys=["stale.days"])
+    assert reset["ok"] is True and "stale.days" in reset["reset"]
+    assert settings.get("stale.days") == REGISTRY["stale.days"].default
+
+
 def test_mcp_token_can_be_replaced_revoked_and_switched_off(client, slack):
     first = fresh_token(client, slack)
     second = fresh_token(client, slack)

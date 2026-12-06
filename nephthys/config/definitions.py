@@ -526,6 +526,15 @@ s(
     "and settings (never secrets) to help debug it. Needs a token from the Status page.",
 )
 s(
+    "feature.mcp_write",
+    "bool",
+    False,
+    "Let AI tools change settings",
+    "Anyone holding the debug access token can then change and reset settings "
+    "(never secrets), not just read them. Changes show in History as 'mcp'.",
+    depends_on="feature.mcp",
+)
+s(
     "feature.heartbeat",
     "bool",
     True,
