@@ -6,7 +6,12 @@ from nephthys.database.tables import User
 
 
 async def user_stats(req: Request):
-    user_id = req.query_params["id"]
+    user_id = req.query_params.get("id")
+    if not user_id:
+        return JSONResponse(
+            {"error": "missing_user_id", "hint": "Pass ?id=<Slack user ID>"},
+            status_code=400,
+        )
     user = await User.objects().where(User.slack_id == user_id).first()
     if not user:
         return JSONResponse({"error": "user_not_found"}, status_code=404)
