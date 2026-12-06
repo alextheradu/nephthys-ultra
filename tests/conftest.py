@@ -60,6 +60,9 @@ class FakeSlack:
         self.valid_bot_tokens = {"xoxb-good", "xoxb-other"}
         self.overrides: dict[str, object] = {}
         self.messages: list[dict] = []
+        # channel -> messages, newest first; thread ts -> parent and replies
+        self.history: dict[str, list[dict]] = {}
+        self.threads: dict[str, list[dict]] = {}
         self.sent = int(time.time() * 1000) % 100000
 
     def fail(self, method: str, error: str):
@@ -151,6 +154,23 @@ class FakeSlack:
                 "access_token": "xoxb-good",
                 "authed_user": {"id": "U0SETUP", "access_token": "xoxp-installer"},
             }
+        if method == "conversations.history":
+            messages = self.history.get(p.get("channel", ""), [])
+            oldest = float(p.get("oldest") or 0)
+            messages = [m for m in messages if float(m["ts"]) >= oldest]
+            # Two per page, so paging is exercised
+            start = int(p.get("cursor") or 0)
+            page = messages[start : start + 2]
+            more = start + 2 < len(messages)
+            return {
+                "ok": True,
+                "messages": page,
+                "response_metadata": {"next_cursor": str(start + 2) if more else ""},
+            }
+        if method == "conversations.replies":
+            if p.get("ts") not in self.threads:
+                return {"ok": True}
+            return {"ok": True, "messages": self.threads[p["ts"]]}
         if method in ("chat.postMessage", "chat.postEphemeral"):
             self.messages.append(p)
             self.sent += 1

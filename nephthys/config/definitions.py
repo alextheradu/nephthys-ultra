@@ -66,6 +66,12 @@ s(
 s("system.setup_user", "user", "", "Who ran setup")
 s("system.slack_app_id", "str", "", "Slack app ID")
 s("system.manifest_hash", "str", "", "Hash of the manifest the Slack app was given")
+s(
+    "system.backfill_at",
+    "str",
+    "",
+    "When past tickets were last imported from Slack",
+)
 s("system.seeded_macros", "bool", False, "Default macros were created")
 s("system.mcp_token_hash", "str", "", "Hash of the debug access token")
 s(

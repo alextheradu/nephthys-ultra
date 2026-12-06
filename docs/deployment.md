@@ -86,6 +86,18 @@ in; existing API keys keep working.
    - make yourself an admin if you are not the old `SLACK_MAINTAINER_ID`.
 4. The Status page then lists the old environment variables you can delete.
 
+If the database is new but the help channel is not (questions were asked
+there before, with this bot or another), import them: **Channels, Past
+tickets, Import past tickets**. It reads the help channel's history and
+creates a ticket for every question that has none, so the buttons and macros
+in older threads work and the stats cover them. Threads with a ✅ become
+closed tickets, credited to the last helper who replied. Threads with a 🤔 or
+a message still in the tickets channel stay open, unless nobody has written in
+them for longer than the stale limit (30 days when stale closing is off).
+Everything else is imported as closed. Nothing is posted to Slack, and running
+it again only adds what is missing. The setup wizard starts it by itself when
+you finish.
+
 Then put your wording back on the Messages page, re-create any
 program-specific macros (`?shipwrights`, `?hackatime`, `?fraud` and `?identity`
 are no longer built in) on the Macros page, and export the result so the next

@@ -482,6 +482,11 @@ async def complete_setup(slack_id: str) -> None:
         values["people.maintainer"] = slack_id
     await settings.set_many(values, user_id=user.id, source="setup")
     logging.warning(f"Setup finished by slack_id={slack_id}")
+    # The help channel may already be full of questions from before this
+    # database existed. Without tickets for them, their buttons fail.
+    from nephthys.utils import backfill
+
+    backfill.start()
 
 
 @setup_page

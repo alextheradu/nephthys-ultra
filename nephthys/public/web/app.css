@@ -332,6 +332,9 @@ th { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.1em; color:
 .code-block { position: relative; margin-bottom: var(--hc-space-3); }
 .code-block pre { background: var(--hc-background); border: var(--card-border); padding: var(--hc-space-4) var(--hc-space-5); border-radius: var(--hc-radius-lg); max-height: 16rem; overflow: auto; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .code-block .copy { position: absolute; top: 8px; right: 8px; }
+.backfill-progress { margin-top: var(--hc-space-3); padding: var(--hc-space-3) var(--hc-space-4); border: var(--card-border); border-radius: var(--hc-radius-lg); background: var(--hc-surface); max-width: 75ch; }
+label.inline { display: inline-flex; flex-direction: row; align-items: center; gap: var(--hc-space-2); font-weight: var(--hc-weight-regular); }
+label.inline input { width: 6rem; }
 .manifest-merge { margin-bottom: var(--hc-space-3); }
 .manifest-merge > * + * { margin-top: var(--hc-space-3); }
 .manifest-merge textarea { width: 100%; }

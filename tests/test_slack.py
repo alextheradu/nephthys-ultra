@@ -1,6 +1,7 @@
 import asyncio
 import json
 import time
+from typing import Any
 from urllib.parse import urlencode
 
 import pytest
@@ -595,3 +596,132 @@ def test_pasted_manifest_is_read_as_json_or_yaml():
             parse_pasted_manifest(bad)
     with pytest.raises(ManifestError):
         parse_pasted_manifest("x" * 300_000)
+
+
+# -- importing past tickets ---------------------------------------------------
+def _plan(message, replies=(), **kwargs) -> Any:
+    from datetime import datetime
+    from datetime import UTC
+
+    from nephthys.utils.backfill import plan_ticket
+
+    options = {
+        "backend_ts": None,
+        "bot_user_id": "U0BOT",
+        "helpers": {"U0HELPER"},
+        "now": datetime.fromtimestamp(1700100000, UTC),
+        "quiet_days": 7,
+    }
+    options.update(kwargs)
+    return plan_ticket(message, list(replies), **options)
+
+
+def test_past_messages_that_are_not_questions_are_not_imported():
+    assert (
+        _plan({"ts": "1700000000.000100", "subtype": "channel_join", "user": "U1"})
+        is None
+    )
+    assert _plan({"ts": "1700000000.000100", "bot_id": "B1", "user": "U0BOT"}) is None
+    broadcast = {
+        "ts": "1700000000.000200",
+        "thread_ts": "1700000000.000100",
+        "subtype": "thread_broadcast",
+        "user": "U1",
+    }
+    assert _plan(broadcast) is None
+    forwarded = {
+        "ts": "1700000000.000100",
+        "bot_id": "B1",
+        "metadata": {
+            "event_type": "nephthys_plus_forward",
+            "event_payload": {"ticket": True, "source_user_id": "U0ASKER"},
+        },
+    }
+    assert _plan(forwarded)["author"] == "U0ASKER"
+
+
+def test_a_resolved_past_thread_becomes_a_closed_ticket_with_its_history():
+    from nephthys.database.enums import TicketStatus
+    from nephthys.database.enums import UserType
+
+    question = {
+        "ts": "1700000000.000100",
+        "user": "U0ASKER",
+        "text": "How do I ship?",
+        "reactions": [{"name": "white_check_mark", "users": ["U0BOT"], "count": 1}],
+    }
+    replies = [
+        question,
+        {"ts": "1700000010.000000", "user": "U0BOT", "bot_id": "B1", "text": "hi"},
+        {"ts": "1700000020.000000", "user": "U0OTHER", "text": "try this"},
+        {"ts": "1700000030.000000", "user": "U0HELPER", "text": "do that"},
+        {"ts": "1700000040.000000", "user": "U0ASKER", "text": "thanks"},
+        {"ts": "1700000050.000000", "user": "U0BOT", "bot_id": "B1", "text": "done"},
+    ]
+    plan = _plan(question, replies)
+    assert plan["status"] == TicketStatus.CLOSED
+    assert plan["author"] == "U0ASKER" and plan["description"] == "How do I ship?"
+    assert plan["first_reply_at"].timestamp() == 1700000020
+    assert plan["assigned_to"] == plan["closed_by"] == "U0HELPER"
+    assert plan["assigned_at"].timestamp() == 1700000030
+    assert plan["last_msg_at"].timestamp() == 1700000040
+    assert plan["last_msg_by"] == UserType.AUTHOR
+    assert plan["closed_at"].timestamp() == 1700000050
+    assert plan["bot_messages"] == ["1700000010.000000", "1700000050.000000"]
+    assert plan["ticket_ts"] == plan["msg_ts"] == "1700000000.000100"
+
+
+def test_unresolved_past_threads_are_open_only_while_still_fresh():
+    from nephthys.database.enums import TicketStatus
+
+    thinking = [{"name": "thinking_face", "users": ["U0BOT"], "count": 1}]
+    fresh = {"ts": "1700090000.000100", "user": "U0ASKER", "reactions": thinking}
+    assert _plan(fresh)["status"] == TicketStatus.OPEN
+    assert _plan(fresh)["closed_at"] is None
+    answered = _plan(fresh, [{"ts": "1700090100.000000", "user": "U0HELPER"}])
+    assert answered["status"] == TicketStatus.IN_PROGRESS
+    assert answered["closed_by"] is None
+
+    # A backend message in the tickets channel also means it is open
+    tracked = _plan(
+        {"ts": "1700090000.000100", "user": "U0ASKER"},
+        backend_ts="1700090001.000000",
+    )
+    assert tracked["status"] == TicketStatus.OPEN
+    assert tracked["ticket_ts"] == "1700090001.000000"
+
+    # Nothing marks it as a ticket at all: it is history, not work to do
+    assert (
+        _plan({"ts": "1700090000.000100", "user": "U0ASKER"})["status"]
+        == TicketStatus.CLOSED
+    )
+
+    # Open on paper, but silent for longer than the stale limit: importing it
+    # as open would have the stale closer post in a long-dead thread
+    old = {"ts": "1690000000.000100", "user": "U0ASKER", "reactions": thinking}
+    abandoned = _plan(old, [{"ts": "1690000100.000000", "user": "U0HELPER"}])
+    assert abandoned["status"] == TicketStatus.CLOSED
+    assert abandoned["closed_by"] is None
+    assert abandoned["closed_at"].timestamp() == 1690000100
+
+
+def test_backend_messages_are_matched_to_their_thread_by_link():
+    from nephthys.utils.backfill import backend_links
+
+    message = {
+        "text": "New question from <@U1>: hi",
+        "blocks": [
+            {
+                "type": "context",
+                "elements": [
+                    {
+                        "type": "mrkdwn",
+                        "text": "Submitted by <@U1>. <https://x.slack.com/archives/C0HELP0001/p1700000000000100|View thread>.",
+                    }
+                ],
+            }
+        ],
+    }
+    assert backend_links(message, "C0HELP0001") == ["1700000000.000100"]
+    assert backend_links(message, "C0OTHER") == []
+    assert backend_links({"text": "nothing"}, "C0HELP0001") == []

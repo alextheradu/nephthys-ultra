@@ -38,6 +38,21 @@ Slack formatting works: <code>*bold*</code>, <code>_italic_</code>, <code>&lt;ht
 </section>
 {% endif %}
 
+{% if page_id == "channels" %}
+<section class="settings-section" id="past-tickets" data-backfill='{{ backfill | tojson_safe | forceescape }}'>
+  <h2>Past tickets</h2>
+  <p>Questions asked before this database existed have no ticket, so their resolve and re-open buttons, macros and stats do not work. This reads the help channel's history and creates the missing tickets: resolved ones as closed, the rest as open. It only reads from Slack. Nothing is posted, and tickets that already exist are left alone, so it is safe to run again.</p>
+  <p class="backfill-last">{% if backfill.last_completed %}Last finished <time datetime="{{ backfill.last_completed }}">{{ backfill.last_completed[:16] | replace("T", " ") }} UTC</time>.{% else %}<strong class="bad-text">Not done yet.</strong>{% endif %}</p>
+  <div class="row">
+    <label class="inline">Go back <input type="number" min="1" max="3650" step="1" inputmode="numeric" placeholder="all" data-backfill-days aria-label="Days of history to import, empty for all"> days</label>
+    <button type="button" class="button primary" data-backfill-start>Import past tickets</button>
+    <button type="button" class="button" data-backfill-stop hidden>Stop</button>
+  </div>
+  <p class="hint">Leave days empty for the whole channel. A busy channel takes a while: Slack allows about 50 threads a minute. You can leave this page.</p>
+  <div class="backfill-progress" role="status" aria-live="polite" hidden></div>
+</section>
+{% endif %}
+
 {% if page_id == "passthrough" %}
 {% if socket_mode %}<div class="banner warn">Passthrough does not work in socket mode, because Slack requests never reach this site. Turn socket mode off on the Slack app page to use it.</div>{% endif %}
 <section class="settings-section">

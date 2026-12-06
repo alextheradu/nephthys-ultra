@@ -274,14 +274,36 @@ async def assign_category_tag(
     await assign_category_tag_callback(ack, body, client)
 
 
+async def ticket_for_button(body: Dict[str, Any]) -> Ticket | None:
+    """The ticket a button in a help thread belongs to.
+
+    Buttons carry the ticket's database ID, but a button posted before the
+    database was rebuilt (and its tickets imported again) carries an old ID,
+    which may now be another ticket's. The thread the button is in is always
+    right, so that is used when Slack tells us."""
+    thread_ts = (body.get("message") or {}).get("thread_ts") or (
+        body.get("container") or {}
+    ).get("thread_ts")
+    if thread_ts:
+        return await Ticket.objects().get(Ticket.msg_ts == thread_ts)
+    try:
+        ticket_id = int(body["actions"][0]["value"])
+    except (KeyError, IndexError, TypeError, ValueError):
+        return None
+    return await Ticket.objects().get(Ticket.id == ticket_id)
+
+
 # Action buttons on the "resolved ticket" message
 @app.action("reopen-button")
 async def reopen_ticket(ack: AsyncAck, body: Dict[str, Any], client: AsyncWebClient):
     await ack()
-    ticket_id = int(body["actions"][0]["value"])
     slack_id = body["user"]["id"]
-    if not (ticket := await Ticket.objects().get(Ticket.id == ticket_id)):
-        raise ValueError(f"Failed to find ticket ticket_id={ticket_id}")
+    if not (ticket := await ticket_for_button(body)):
+        logging.warning(
+            f"Re-open pressed by slack_id={slack_id} in a thread with no ticket"
+        )
+        return
+    ticket_id = ticket.id
     if not (reopened_by := await User.objects().get(User.slack_id == slack_id)):
         logging.warning(
             f"User slack_id={slack_id} not in database tried to reopen ticket_id={ticket_id}"
@@ -308,9 +330,13 @@ async def reopen_ticket(ack: AsyncAck, body: Dict[str, Any], client: AsyncWebCli
 @app.action("feedback-button")
 async def feedback_button(ack: AsyncAck, body: Dict[str, Any], client: AsyncWebClient):
     slack_id = body["user"]["id"]
-    ticket_id = int(body["actions"][0]["value"])
-    if not (ticket := await Ticket.objects().get(Ticket.id == ticket_id)):
-        raise ValueError(f"Failed to find ticket ticket_id={ticket_id}")
+    if not (ticket := await ticket_for_button(body)):
+        await ack()
+        logging.warning(
+            f"Feedback pressed by slack_id={slack_id} in a thread with no ticket"
+        )
+        return
+    ticket_id = ticket.id
     user = await User.objects().get(User.slack_id == slack_id)
     if not user or ticket.opened_by != user.id:
         await client.chat_postEphemeral(

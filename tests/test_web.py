@@ -2576,6 +2576,161 @@ def test_mcp_token_can_be_replaced_revoked_and_switched_off(client, slack):
     )
 
 
+def test_past_tickets_are_imported_from_the_help_channel(client, slack):
+    from nephthys.database.enums import TicketStatus
+    from nephthys.database.tables import BotMessage
+    from nephthys.database.tables import Ticket
+    from nephthys.utils import backfill
+    from nephthys.utils.slack import ticket_for_button
+
+    sign_in(client, slack, "U0CREATOR")
+    # Finishing setup ran it once already, on a channel with no history
+    run(client, backfill.wait)
+    assert settings.get("system.backfill_at")
+    page = client.get("/admin/s/channels")
+    assert "Import past tickets" in page.text and "Last finished" in page.text
+
+    now = time.time()
+    fresh, resolved, plain = (
+        f"{now - 600:.6f}",
+        "1650000000.000100",
+        "1640000000.000100",
+    )
+    backend = f"{now - 590:.6f}"
+    existing = "1700000100.000100"
+    assert run(client, ticket_for, existing) is not None
+    question = {
+        "ts": resolved,
+        "user": "U0PASTASKER",
+        "text": "an old question",
+        "reply_count": 3,
+        "reactions": [{"name": "white_check_mark", "users": ["U0BOT"], "count": 1}],
+    }
+    slack.history[HELP] = [
+        {
+            "ts": fresh,
+            "user": "U0ASKER",
+            "text": "still waiting",
+            "reactions": [{"name": "thinking_face", "users": ["U0BOT"], "count": 1}],
+        },
+        {"ts": existing, "user": "U0ASKER", "text": "how do I ship?"},
+        {"ts": "1660000000.000100", "user": "U0X", "subtype": "channel_join"},
+        question,
+        {"ts": plain, "user": "U0PASTASKER", "text": "from before any bot"},
+    ]
+    slack.threads[resolved] = [
+        question,
+        {"ts": "1650000010.000000", "user": "U0BOT", "bot_id": "B0BOT", "text": "hi"},
+        {"ts": "1650000020.000000", "user": "U0HELPER", "text": "like this"},
+        {"ts": "1650000030.000000", "user": "U0PASTASKER", "text": "thanks"},
+    ]
+    slack.history["C0TICKETS1"] = [
+        {
+            "ts": backend,
+            "bot_id": "B0BOT",
+            "text": "New question",
+            "blocks": [
+                {
+                    "type": "context",
+                    "elements": [
+                        {
+                            "type": "mrkdwn",
+                            "text": f"<https://test.slack.com/archives/{HELP}/p{fresh.replace('.', '')}|View thread>",
+                        }
+                    ],
+                }
+            ],
+        }
+    ]
+    slack.calls.clear()
+    slack.messages.clear()
+
+    assert api(client, "/admin/backfill", {"days": "7"}).status_code == 400
+    started = api(client, "/admin/backfill", {})
+    assert started.status_code == 200, started.text
+    run(client, backfill.wait)
+    status = client.get(
+        "/admin/backfill/status", headers={"Accept": "application/json"}
+    ).json()
+    assert status["running"] is False and status["error"] is None, status
+    assert status["scanned"] == 5
+    assert status["imported"] == 3 and status["imported_open"] == 1
+    assert status["already"] == 1 and status["skipped"] == 1 and status["failed"] == 0
+
+    # It only read from Slack
+    assert slack.messages == []
+    assert {name for name, _ in slack.calls} <= {
+        "conversations.history",
+        "conversations.replies",
+    }
+
+    async def imported(ts):
+        ticket = await Ticket.objects(Ticket.opened_by, Ticket.closed_by).get(
+            Ticket.msg_ts == ts
+        )
+        assert ticket is not None, ts
+        bot_messages = await BotMessage.select(BotMessage.ts).where(
+            BotMessage.ticket == ticket.id
+        )
+        return ticket, [row["ts"] for row in bot_messages]
+
+    ticket, bot_messages = run(client, imported, resolved)
+    assert ticket.status == TicketStatus.CLOSED
+    assert ticket.description == "an old question"
+    assert ticket.opened_by.slack_id == "U0PASTASKER"
+    assert ticket.closed_by.slack_id == "U0HELPER"
+    assert ticket.created_at.timestamp() == pytest.approx(1650000000.0001)
+    assert ticket.closed_at.timestamp() == pytest.approx(1650000030)
+    assert ticket.first_reply_at.timestamp() == pytest.approx(1650000020)
+    assert bot_messages == ["1650000010.000000"]
+
+    open_ticket, _ = run(client, imported, fresh)
+    assert open_ticket.status == TicketStatus.OPEN
+    assert open_ticket.ticket_ts == backend
+    old_ticket, _ = run(client, imported, plain)
+    assert old_ticket.status == TicketStatus.CLOSED and old_ticket.closed_by.id is None
+
+    # A button from the old database carries an ID that is now someone else's
+    # ticket. The thread it sits in decides.
+    stale_button = {
+        "actions": [{"value": str(open_ticket.id)}],
+        "message": {"ts": "1650000040.000000", "thread_ts": resolved},
+    }
+    found = run(client, ticket_for_button, stale_button)
+    assert found is not None and found.id == ticket.id
+    lost_button = {
+        "actions": [{"value": str(ticket.id)}],
+        "container": {"thread_ts": "1600000000.000100"},
+    }
+    assert run(client, ticket_for_button, lost_button) is None
+    no_thread = {"actions": [{"value": str(ticket.id)}]}
+    found = run(client, ticket_for_button, no_thread)
+    assert found is not None and found.id == ticket.id
+
+    # Running it again changes nothing, and a limit in days leaves old ones out
+    api(client, "/admin/backfill", {})
+    run(client, backfill.wait)
+    assert backfill.progress["imported"] == 0 and backfill.progress["already"] == 4
+    api(client, "/admin/backfill", {"days": 1})
+    run(client, backfill.wait)
+    assert backfill.progress["scanned"] == 1
+
+    # A channel the bot cannot read is reported in words
+    slack.fail("conversations.history", "not_in_channel")
+    api(client, "/admin/backfill", {})
+    run(client, backfill.wait)
+    assert "not a member" in backfill.progress["error"]
+    del slack.overrides["conversations.history"]
+
+    sign_in(client, slack, "U0HELPER")
+    assert api(client, "/admin/backfill", {}).status_code == 403
+
+    async def clean_up():
+        await Ticket.delete().where(Ticket.msg_ts.is_in([fresh, resolved, plain]))
+
+    run(client, clean_up)
+
+
 def test_changing_a_channel_makes_the_bot_join_it(client, slack):
     sign_in(client, slack, "U0CREATOR")
     from nephthys import runtime

@@ -516,6 +516,79 @@ $$(".type-message").forEach(wireMessageEditor);
   });
 })();
 
+// ---------------------------------------------------------------- past tickets import
+(function () {
+  const root = $("[data-backfill]");
+  if (!root) return;
+  const startButton = $("[data-backfill-start]", root);
+  const stopButton = $("[data-backfill-stop]", root);
+  const out = $(".backfill-progress", root);
+  let timer = null;
+
+  function show(state) {
+    startButton.disabled = state.running;
+    stopButton.hidden = !state.running;
+    stopButton.disabled = state.stopping;
+    if (!state.started_at) return;
+    const parts = [
+      `${state.imported} imported (${state.imported_open} still open)`,
+      `${state.already} already had a ticket`,
+      `${state.skipped} not questions`,
+    ];
+    if (state.failed) parts.push(`${state.failed} failed, see the log on the Status page`);
+    let lead;
+    if (state.running) {
+      lead = state.stopping ? "Stopping…" : state.waiting ? "Waiting for Slack's rate limit…" : `Reading the ${state.phase}…`;
+      if (state.reached) lead += ` Reached ${new Date(state.reached * 1000).toLocaleDateString()}.`;
+    } else {
+      lead = state.error || "Finished.";
+    }
+    out.replaceChildren();
+    const first = document.createElement("strong");
+    first.textContent = lead;
+    if (!state.running && state.error) first.className = "bad-text";
+    out.append(first, ` ${state.scanned} messages read: ${parts.join(", ")}.`);
+    out.hidden = false;
+    if (!state.running && !state.error) {
+      $(".backfill-last", root).textContent = "Last finished just now.";
+    }
+  }
+
+  async function poll() {
+    const state = await getJSON("/admin/backfill/status");
+    if (state.ok === false) return;
+    show(state);
+    if (!state.running) {
+      clearInterval(timer);
+      timer = null;
+    }
+  }
+  const watch = () => {
+    if (!timer) timer = setInterval(poll, 2000);
+  };
+
+  startButton.addEventListener("click", () =>
+    withBusy(startButton, async () => {
+      const days = $("[data-backfill-days]", root).value.trim();
+      const result = await post("/admin/backfill", { days: days ? Number(days) : null });
+      if (!result.ok) return toast(result.error || "Could not start the import.", true);
+      show(result);
+      watch();
+    })
+  );
+  stopButton.addEventListener("click", async () => {
+    const result = await post("/admin/backfill", { action: "stop" });
+    if (result.ok) show(result);
+  });
+
+  let initial = {};
+  try {
+    initial = JSON.parse(root.dataset.backfill);
+  } catch (e) {}
+  show(initial);
+  if (initial.running) watch();
+})();
+
 // ---------------------------------------------------------------- simple buttons
 document.addEventListener("click", async (e) => {
   const poster = e.target.closest("[data-post]");

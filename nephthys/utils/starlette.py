@@ -196,6 +196,12 @@ app = Starlette(
             endpoint=admin.manifest_merge,
             methods=["POST"],
         ),
+        Route(path="/admin/backfill", endpoint=admin.backfill_action, methods=["POST"]),
+        Route(
+            path="/admin/backfill/status",
+            endpoint=admin.backfill_status,
+            methods=["GET"],
+        ),
         # Lobby: API keys for any signed-in member of the workspace
         Route(path="/lobby", endpoint=lobby_page(lobby), methods=["GET"]),
         Route(path="/lobby/login", endpoint=auth.login, methods=["GET"]),

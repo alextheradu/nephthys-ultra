@@ -167,6 +167,10 @@ async def settings_page(req: Request, user: User) -> Response:
             ),
             "slack_state": runtime.state,
         }
+    if page_id == "channels":
+        from nephthys.utils import backfill
+
+        extra = {"backfill": backfill.status()}
     if page_id == "features":
         app_id = settings.get("system.slack_app_id")
         extra = {
@@ -454,6 +458,14 @@ async def overview(req: Request, user: User) -> Response:
     ):
         attention.append(
             ("The Slack app needs an updated manifest.", "", "/admin/s/slack")
+        )
+    if admin and not settings.get("system.backfill_at"):
+        attention.append(
+            (
+                "Past tickets have not been imported.",
+                "Buttons and macros in older help threads will not work until they are.",
+                "/admin/s/channels#past-tickets",
+            )
         )
     if not settings.get("slack.user_token"):
         attention.append(
@@ -1265,6 +1277,35 @@ async def manifest_push(req: Request, user: User) -> Response:
         return fail(str(e))
     logging.info(f"Slack manifest marked current by user_id={user.id}")
     return ok()
+
+
+@page("admin")
+async def backfill_action(req: Request, user: User) -> Response:
+    """Start or stop importing past tickets from the help channel."""
+    from nephthys.utils import backfill
+
+    body = await json_body(req)
+    if body.get("action") == "stop":
+        backfill.stop()
+        return ok(**backfill.status())
+    days = body.get("days")
+    if days in (None, "", 0):
+        days = None
+    elif isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= 3650:
+        return fail("Days must be a whole number between 1 and 3650, or empty.")
+    if runtime.state["slack"] != "connected":
+        return fail("Slack is not connected. Fix that on the Slack app page first.")
+    if not backfill.start(days):
+        return fail("An import is already running.")
+    logging.info(f"Import of past tickets started by user_id={user.id} days={days}")
+    return ok(**backfill.status())
+
+
+@page("admin")
+async def backfill_status(req: Request, user: User) -> Response:
+    from nephthys.utils import backfill
+
+    return ok(**backfill.status())
 
 
 @page("admin")
