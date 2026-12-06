@@ -47,7 +47,6 @@ async def update_helpers():
             logging.info(
                 f"Creating new helper user {member_id} with info {user_info.get('name')}"
             )
-            logging.info(f"User info for {member_id}: {user_info}")
             new_users.append(
                 User(
                     slack_id=member_id,

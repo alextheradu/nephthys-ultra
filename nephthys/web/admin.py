@@ -1125,6 +1125,11 @@ async def status_page(req: Request, user: User) -> Response:
         manager_sync=helper_sync.channel_manager_sync,
         undecryptable=sorted(settings.undecryptable),
         version=os.environ.get("SOURCE_COMMIT", "")[:12],
+        events=state["events"],
+        help_channel=settings.get("channels.help"),
+        mcp_enabled=settings.get("feature.mcp"),
+        mcp_token_set=bool(settings.get("system.mcp_token_hash")),
+        mcp_url=f"{settings.get('system.base_url')}/mcp",
     )
 
 
@@ -1178,6 +1183,25 @@ async def faq_check(req: Request, user: User) -> Response:
         text = "; ".join(f"the {name} {why}" for name, why in problems.items())
         return fail(f"Could not read the FAQ: {text}"[:400])
     return ok(count=len(faq.faq_entries), sample=sample)
+
+
+@page("admin")
+async def mcp_token(req: Request, user: User) -> Response:
+    """Create (or replace) the debug access token, or revoke it."""
+    from nephthys.web import mcp
+
+    body = await json_body(req)
+    if body.get("action") == "revoke":
+        await mcp.revoke_token(user.id)
+        return ok()
+    if not settings.get("feature.mcp"):
+        await settings.set_many({"feature.mcp": True}, user_id=user.id, source="ui")
+    token = await mcp.create_token(user.id)
+    base = settings.get("system.base_url")
+    return ok(
+        token=token,
+        command=f'claude mcp add --transport http nephthys {base}/mcp --header "Authorization: Bearer {token}"',
+    )
 
 
 @page("admin")

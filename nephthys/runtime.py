@@ -28,7 +28,29 @@ state: dict[str, Any] = {
     "bot_user_id": None,
     "connected_at": None,
     "scopes": [],
+    # What Slack has been sending, to tell "Slack is not calling us" apart from
+    # "we are ignoring it". Counted since the last restart.
+    "events": {
+        "received": 0,
+        "acted_on": 0,
+        "ignored": 0,
+        "last_at": None,
+        "last_type": None,
+        "last_channel": None,
+        "last_ignored_channel": None,
+    },
 }
+
+
+def note_event(kind: str, identifier: str, channel: str | None, acted: bool) -> None:
+    events = state["events"]
+    events["received"] += 1
+    events["acted_on" if acted else "ignored"] += 1
+    events["last_at"] = time.time()
+    events["last_type"] = f"{kind}:{identifier}"
+    events["last_channel"] = channel
+    if not acted and identifier == "message" and channel:
+        events["last_ignored_channel"] = channel
 
 
 class RecentLogs(logging.Handler):

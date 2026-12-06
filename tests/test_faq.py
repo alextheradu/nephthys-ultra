@@ -30,7 +30,9 @@ PAGE = """<!doctype html><html><head><title>Help</title>
 
 
 def test_web_page_questions_come_from_headings_details_lists_and_search_data():
-    entries = {e.question: e for e in faq.parse_faq_page(PAGE, "https://example.com/faq#top")}
+    entries = {
+        e.question: e for e in faq.parse_faq_page(PAGE, "https://example.com/faq#top")
+    }
     assert set(entries) == {
         "How long does shipping take?",
         "Do I get stickers?",
@@ -46,8 +48,13 @@ def test_web_page_questions_come_from_headings_details_lists_and_search_data():
 
 
 def test_web_page_questions_link_to_their_own_anchor_when_there_is_one():
-    entries = {e.question: e for e in faq.parse_faq_page(PAGE, "https://example.com/faq#top")}
-    assert entries["How long does shipping take?"].url == "https://example.com/faq#shipping"
+    entries = {
+        e.question: e for e in faq.parse_faq_page(PAGE, "https://example.com/faq#top")
+    }
+    assert (
+        entries["How long does shipping take?"].url
+        == "https://example.com/faq#shipping"
+    )
     assert entries["Do I get stickers?"].url == "https://example.com/faq#stickers"
     assert entries["How old do I need to be?"].url == "https://example.com/faq#age"
     assert entries["Is it free?"].url == "https://example.com/faq#cost"
@@ -57,28 +64,50 @@ def test_web_page_questions_link_to_their_own_anchor_when_there_is_one():
 
 @pytest.mark.parametrize(
     "html",
-    ["", "<p>no questions here</p>", "<h2>Only a heading</h2>", "<h2>Unclosed <p>text", "\x00\xff<<<>>>", "<script type='application/ld+json'>{not json</script>"],
+    [
+        "",
+        "<p>no questions here</p>",
+        "<h2>Only a heading</h2>",
+        "<h2>Unclosed <p>text",
+        "\x00\xff<<<>>>",
+        "<script type='application/ld+json'>{not json</script>",
+    ],
 )
 def test_pages_without_usable_questions_give_nothing_and_never_crash(html):
     assert isinstance(faq.parse_faq_page(html, "https://example.com"), list)
 
 
 def test_huge_pages_are_capped():
-    html = "".join(f"<h2 id='q{i}'>Question {i}</h2><p>{'answer ' * 600}</p>" for i in range(400))
+    html = "".join(
+        f"<h2 id='q{i}'>Question {i}</h2><p>{'answer ' * 600}</p>" for i in range(400)
+    )
     entries = faq.parse_faq_page(html, "https://example.com")
     assert len(entries) == faq.MAX_WEB_ENTRIES
     assert all(len(e.answer) <= faq.MAX_ANSWER_CHARS for e in entries)
 
 
 def test_canvas_entries_still_link_through_the_faq_link(monkeypatch):
-    monkeypatch.setattr(settings, "_values", {"msg.faq_link": "https://team.slack.com/docs/T1/F1"})
+    monkeypatch.setattr(
+        settings, "_values", {"msg.faq_link": "https://team.slack.com/docs/T1/F1"}
+    )
     entry = faq.FaqEntry(section_id="abc", question="q", answer="a")
-    assert faq.faq_section_url(entry) == "https://team.slack.com/docs/T1/F1?focus_section_id=abc"
+    assert (
+        faq.faq_section_url(entry)
+        == "https://team.slack.com/docs/T1/F1?focus_section_id=abc"
+    )
 
 
 @pytest.mark.parametrize(
     "url",
-    ["http://127.0.0.1/faq", "http://localhost:3000/admin", "http://10.0.0.5/", "http://169.254.169.254/latest/meta-data", "http://[::1]/", "ftp://example.com/faq", "file:///etc/passwd"],
+    [
+        "http://127.0.0.1/faq",
+        "http://localhost:3000/admin",
+        "http://10.0.0.5/",
+        "http://169.254.169.254/latest/meta-data",
+        "http://[::1]/",
+        "ftp://example.com/faq",
+        "file:///etc/passwd",
+    ],
 )
 async def test_internal_addresses_are_never_fetched(url):
     with pytest.raises(faq.UnsafeUrl):
@@ -87,7 +116,12 @@ async def test_internal_addresses_are_never_fetched(url):
 
 class FakeResponse:
     def __init__(self, status=200, body=b"", headers=None):
-        self.status, self._body, self.headers, self.charset = status, body, headers or {}, "utf-8"
+        self.status, self._body, self.headers, self.charset = (
+            status,
+            body,
+            headers or {},
+            "utf-8",
+        )
 
         class Content:
             async def read(_self, n):
@@ -129,7 +163,9 @@ def web(monkeypatch):
     def use(pages, **values):
         session = FakeSession(pages)
         monkeypatch.setattr(env, "session", session, raising=False)
-        monkeypatch.setattr(settings, "_values", {"feature.faq_matching": True, **values})
+        monkeypatch.setattr(
+            settings, "_values", {"feature.faq_matching": True, **values}
+        )
         return session
 
     return use
@@ -138,13 +174,18 @@ def web(monkeypatch):
 async def test_refresh_reads_the_page_and_follows_checked_redirects(web):
     session = web(
         {
-            "https://example.com/faq": FakeResponse(302, headers={"location": "/help/faq"}),
+            "https://example.com/faq": FakeResponse(
+                302, headers={"location": "/help/faq"}
+            ),
             "https://example.com/help/faq": FakeResponse(200, PAGE.encode()),
         },
         **{"faq.source_url": "https://example.com/faq"},
     )
     await faq.refresh_faq_entries()
-    assert session.fetched == ["https://example.com/faq", "https://example.com/help/faq"]
+    assert session.fetched == [
+        "https://example.com/faq",
+        "https://example.com/help/faq",
+    ]
     assert len(faq.faq_entries) == 6
     assert faq.last_refresh == {"page": "6 questions"}
     assert {e.url for e in faq.faq_entries} >= {"https://example.com/help/faq#shipping"}
@@ -152,7 +193,11 @@ async def test_refresh_reads_the_page_and_follows_checked_redirects(web):
 
 async def test_a_redirect_to_an_internal_address_is_refused(web):
     web(
-        {"https://example.com/faq": FakeResponse(302, headers={"location": "http://internal.service/secrets"})},
+        {
+            "https://example.com/faq": FakeResponse(
+                302, headers={"location": "http://internal.service/secrets"}
+            )
+        },
         **{"faq.source_url": "https://example.com/faq"},
     )
     await faq.refresh_faq_entries()
@@ -160,10 +205,17 @@ async def test_a_redirect_to_an_internal_address_is_refused(web):
 
 
 async def test_a_failing_page_keeps_the_last_good_copy(web, monkeypatch):
-    web({"https://example.com/faq": FakeResponse(200, PAGE.encode())}, **{"faq.source_url": "https://example.com/faq"})
+    web(
+        {"https://example.com/faq": FakeResponse(200, PAGE.encode())},
+        **{"faq.source_url": "https://example.com/faq"},
+    )
     await faq.refresh_faq_entries()
     assert len(faq.faq_entries) == 6
-    for broken in (FakeResponse(500), FakeResponse(200, b"<p>redesigned, no questions</p>"), FakeResponse(200, b"x" * (faq.MAX_PAGE_BYTES + 5))):
+    for broken in (
+        FakeResponse(500),
+        FakeResponse(200, b"<p>redesigned, no questions</p>"),
+        FakeResponse(200, b"x" * (faq.MAX_PAGE_BYTES + 5)),
+    ):
         getattr(env.session, "pages")["https://example.com/faq"] = broken
         await faq.refresh_faq_entries()
         assert len(faq.faq_entries) == 6, broken.status
@@ -171,7 +223,10 @@ async def test_a_failing_page_keeps_the_last_good_copy(web, monkeypatch):
 
 
 async def test_switching_the_faq_off_or_removing_the_source_forgets_it(web):
-    web({"https://example.com/faq": FakeResponse(200, PAGE.encode())}, **{"faq.source_url": "https://example.com/faq"})
+    web(
+        {"https://example.com/faq": FakeResponse(200, PAGE.encode())},
+        **{"faq.source_url": "https://example.com/faq"},
+    )
     await faq.refresh_faq_entries()
     assert faq.faq_entries
     settings._values["feature.faq_matching"] = False

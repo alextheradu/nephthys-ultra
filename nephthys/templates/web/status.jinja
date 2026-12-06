@@ -20,6 +20,22 @@
 </section>
 
 <section class="settings-section">
+  <h2>What Slack is sending</h2>
+  <p class="section-intro">Since the last restart. Useful when a message in the help channel does nothing.</p>
+  <dl class="facts">
+    <div><dt>requests received</dt><dd>{{ events.received }}</dd></div>
+    <div><dt>acted on</dt><dd>{{ events.acted_on }}</dd></div>
+    <div><dt>ignored</dt><dd>{{ events.ignored }}</dd></div>
+    {% if events.last_at %}<div><dt>last request</dt><dd><span data-epoch-full="{{ events.last_at }}">{{ events.last_type }}</span></dd></div>{% endif %}
+  </dl>
+  {% if events.last_ignored_channel %}
+  <p class="banner warn">A message in <code>{{ events.last_ignored_channel }}</code> was ignored because the help channel is set to <code>{{ help_channel or "nothing" }}</code>. If that is where people ask questions, change the help channel on the <a href="/admin/s/channels">Channels page</a>.</p>
+  {% elif events.received == 0 %}
+  <p class="note">Nothing has arrived yet. If you have posted in the help channel since the restart, Slack is not sending it: check that the bot is a member of the channel (list above), and that the Slack app has the current <a href="/admin/s/slack">manifest</a> so it is subscribed to messages.</p>
+  {% endif %}
+</section>
+
+<section class="settings-section">
   <h2>Scheduled jobs</h2>
   {% if jobs %}<ul class="check-list">{% for j in jobs %}<li>{{ j.id | replace("_", " ") }}: next run {% if j.next_run %}<time datetime="{{ j.next_run.isoformat() }}">{{ j.next_run.strftime("%d %b %H:%M %Z") }}</time>{% else %}not scheduled{% endif %}</li>{% endfor %}</ul>
   {% else %}<p class="empty-note">Nothing is scheduled.</p>{% endif %}
@@ -32,6 +48,25 @@
   <p>{% for name in unused_env %}<code>{{ name }}</code> {% endfor %}</p>
 </section>
 {% endif %}
+
+<section class="settings-section" id="mcp">
+  <h2>Debug access for AI tools</h2>
+  <p>Lets an AI assistant such as Claude Code look at this instance to help you debug it: status, logs, settings (never secrets), recent changes. It cannot change settings. It works over MCP at <code>{{ mcp_url }}</code>.</p>
+  <p>
+    {% if mcp_enabled and mcp_token_set %}<span class="status-pill good"><span class="dot" aria-hidden="true"></span>On, with a token</span>
+    {% elif mcp_token_set %}<span class="status-pill bad"><span class="dot" aria-hidden="true"></span>Switched off in Features</span>
+    {% else %}<span class="muted">Off. No token exists.</span>{% endif %}
+  </p>
+  <div class="row">
+    <button type="button" class="button {{ '' if mcp_token_set else 'primary' }}" data-mcp-token="create">{{ "Replace the token" if mcp_token_set else "Switch on and create a token" }}</button>
+    {% if mcp_token_set %}<button type="button" class="button danger" data-mcp-token="revoke">Revoke the token</button>{% endif %}
+  </div>
+  <div id="mcp-result" hidden>
+    <p class="banner warn">Copy this now: the token is not shown again. Anyone with it can read this instance's logs and settings.</p>
+    <p>Run this once in a terminal to connect Claude Code:</p>
+    <div class="code-block"><button type="button" class="button small copy" data-copy="#mcp-command">Copy</button><pre id="mcp-command"></pre></div>
+  </div>
+</section>
 
 <section class="settings-section">
   <h2>Recent log</h2>

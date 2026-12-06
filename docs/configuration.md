@@ -88,6 +88,21 @@ menu, More message shortcuts, then **Edit bot message** or **Delete bot
 message**. Buttons on an edited message are kept. Both are recorded in History.
 The switch is in Features.
 
+## Debug access for AI tools (MCP)
+
+An AI assistant such as Claude Code can look at a running instance to help
+debug it. On the Status page, **Switch on and create a token**, then run the
+command it shows once in a terminal:
+
+```
+claude mcp add --transport http nephthys https://your-bot/mcp --header "Authorization: Bearer <token>"
+```
+
+The assistant can then read status, logs, settings (never secrets), recent
+changes, the FAQ and what Slack has been sending, and can ask the bot to
+reconnect to Slack. It cannot change settings. The token is shown once; replace
+or revoke it on the Status page, or switch the whole thing off in Features.
+
 ## Environment variables
 
 Only three, all set by the Orchard template:

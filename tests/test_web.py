@@ -2220,3 +2220,218 @@ def test_faq_check_button_reports_what_it_found(client, slack, monkeypatch):
     )
     assert "Check the FAQ" in client.get("/admin/s/features").text
     api(client, "/admin/reset", {"keys": ["faq.source_url"]})
+
+
+# ---------------------------------------------------------------------------
+# Debug access (MCP)
+# ---------------------------------------------------------------------------
+def rpc(
+    client,
+    token: str | None,
+    method: str,
+    params: dict | None = None,
+    request_id: int | None = 1,
+):
+    message: dict = {"jsonrpc": "2.0", "method": method}
+    if params is not None:
+        message["params"] = params
+    if request_id is not None:
+        message["id"] = request_id
+    headers = {"Accept": "application/json, text/event-stream"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return client.post("/mcp", json=message, headers=headers)
+
+
+def call_tool(client, token: str, name: str, **arguments):
+    response = rpc(client, token, "tools/call", {"name": name, "arguments": arguments})
+    assert response.status_code == 200, response.text
+    result = response.json()["result"]
+    assert not result.get("isError"), result
+    return json.loads(result["content"][0]["text"])
+
+
+def test_debug_access_is_off_until_an_admin_creates_a_token(client, slack):
+    assert rpc(client, "anything", "tools/list").status_code == 404
+    sign_in(client, slack, "U0HELPER")
+    assert api(client, "/admin/mcp/token", {"action": "create"}).status_code == 403
+    sign_in(client, slack, "U0CREATOR")
+    assert "Debug access for AI tools" in client.get("/admin/status").text
+    created = api(client, "/admin/mcp/token", {"action": "create"}).json()
+    token = created["token"]
+    assert token.startswith("neph_mcp_") and token in created["command"]
+    assert "https://testserver/mcp" in created["command"]
+    assert settings.get("feature.mcp") is True
+    # only a hash is kept, and it is in no page
+    assert token not in str(settings.snapshot())
+    assert token not in client.get("/admin/status").text
+
+    client.cookies.clear()  # the token is all that matters from here
+    assert rpc(client, None, "tools/list").status_code == 401
+    assert rpc(client, "neph_mcp_wrong", "tools/list").status_code == 401
+    assert rpc(client, token, "tools/list").status_code == 200
+    assert (
+        client.get("/mcp", headers={"Authorization": f"Bearer {token}"}).status_code
+        == 405
+    )
+
+
+def fresh_token(client, slack) -> str:
+    sign_in(client, slack, "U0CREATOR")
+    token = api(client, "/admin/mcp/token", {"action": "create"}).json()["token"]
+    client.cookies.clear()
+    return token
+
+
+def test_mcp_handshake_and_tool_list(client, slack):
+    token = fresh_token(client, slack)
+    hello = rpc(
+        client,
+        token,
+        "initialize",
+        {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "test", "version": "0"},
+        },
+    ).json()
+    assert hello["result"]["protocolVersion"] == "2025-06-18"
+    assert hello["result"]["capabilities"] == {"tools": {}}
+    assert (
+        rpc(client, token, "initialize", {"protocolVersion": "1999-01-01"}).json()[
+            "result"
+        ]["protocolVersion"]
+        == "2025-06-18"
+    )
+    assert (
+        rpc(client, token, "notifications/initialized", request_id=None).status_code
+        == 202
+    )
+    assert rpc(client, token, "ping").json()["result"] == {}
+    tools = {
+        t["name"]: t for t in rpc(client, token, "tools/list").json()["result"]["tools"]
+    }
+    assert set(tools) >= {
+        "status",
+        "logs",
+        "settings",
+        "history",
+        "slack_check",
+        "recent_tickets",
+        "faq",
+        "passthrough_log",
+        "reconnect_slack",
+    }
+    assert all(
+        t["inputSchema"]["type"] == "object" and t["description"]
+        for t in tools.values()
+    )
+    assert rpc(client, token, "no/such/method").json()["error"]["code"] == -32601
+    assert (
+        rpc(client, token, "tools/call", {"name": "delete_everything"}).json()["error"][
+            "code"
+        ]
+        == -32602
+    )
+    bad = client.post(
+        "/mcp",
+        content=b"{not json",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "content-type": "application/json",
+        },
+    )
+    assert bad.status_code == 400 and bad.json()["error"]["code"] == -32700
+    batch = client.post(
+        "/mcp",
+        json=[
+            {"jsonrpc": "2.0", "id": 1, "method": "ping"},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        ],
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert [a["id"] for a in batch.json()] == [1]
+
+
+def test_mcp_tools_show_the_instance_and_never_a_secret(client, slack):
+    token = fresh_token(client, slack)
+    status = call_tool(client, token, "status")
+    assert status["slack"]["state"] == "connected" and status["configured"] is True
+    assert status["tickets"]["total"] >= 2
+    assert status["slack_requests_since_restart"]["received"] > 0
+    assert status["slack_requests_since_restart"][
+        "last_ignored_channel"
+    ]  # a message elsewhere was ignored earlier
+
+    everything = call_tool(client, token, "settings")
+    assert (
+        everything["slack.bot_token"] == "(set)"
+        and everything["channels.help"] == "C0PUBLIC01"
+    )
+    assert "system.mcp_token_hash" not in everything
+    assert set(call_tool(client, token, "settings", prefix="channels.")) <= {
+        k for k in everything if k.startswith("channels.")
+    }
+    assert (
+        "stale.days" not in call_tool(client, token, "settings", changed_only=True)
+        or settings.get("stale.days") != 7
+    )
+
+    history = call_tool(client, token, "history", limit=200)
+    assert history and {"key", "old", "new", "by", "when"} <= set(history[0])
+    assert call_tool(client, token, "history", key_contains="msg.ticket_create")
+
+    logs = call_tool(client, token, "logs", limit=400)
+    assert (
+        logs
+        and call_tool(client, token, "logs", contains="no line says this zzz") == []
+    )
+    assert all(
+        line["level"] in ("WARNING", "ERROR", "CRITICAL")
+        for line in call_tool(client, token, "logs", level="problems")
+    )
+
+    slack.channels["C0PUBLIC01"]["is_member"] = True  # the bot joined it during setup
+    check = call_tool(client, token, "slack_check")
+    assert (
+        check["token"] == "valid"
+        and check["channels"]["channels.help"]["bot_is_member"] is True
+    )
+    assert call_tool(client, token, "recent_tickets", limit=1)[0]["status"]
+    assert "questions_loaded" in call_tool(client, token, "faq")
+    assert "requests" in call_tool(client, token, "passthrough_log")
+    assert call_tool(client, token, "reconnect_slack")["state"] == "connected"
+
+    seen = json.dumps([status, everything, history, logs, check])
+    for secret in (
+        "xoxb-good",
+        "xoxp-installer",
+        "created-signing",
+        "created-secret",
+        "rotated-secret",
+        "test-setup-password",
+        "test-secret-key",
+        token,
+    ):
+        assert secret not in seen, secret
+
+
+def test_mcp_token_can_be_replaced_revoked_and_switched_off(client, slack):
+    first = fresh_token(client, slack)
+    second = fresh_token(client, slack)
+    assert rpc(client, first, "ping").status_code == 401  # replaced
+    assert rpc(client, second, "ping").status_code == 200
+    sign_in(client, slack, "U0CREATOR")
+    api(client, "/admin/save", {"values": {"feature.mcp": False}})
+    assert rpc(client, second, "ping").status_code == 404
+    api(client, "/admin/save", {"values": {"feature.mcp": True}})
+    assert api(client, "/admin/mcp/token", {"action": "revoke"}).json()["ok"] is True
+    assert rpc(client, second, "ping").status_code == 401
+    # helpers cannot read or set the token through the ordinary settings API
+    sign_in(client, slack, "U0HELPER")
+    assert (
+        api(
+            client, "/admin/save", {"values": {"system.mcp_token_hash": "x"}}
+        ).status_code
+        == 403
+    )

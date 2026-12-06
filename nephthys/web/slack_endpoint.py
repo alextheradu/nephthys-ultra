@@ -21,6 +21,7 @@ from slack_sdk.signature import SignatureVerifier
 from starlette.requests import Request
 from starlette.responses import Response
 
+from nephthys import runtime
 from nephthys.config.store import settings
 from nephthys.utils.env import env
 from nephthys.utils.slack import app as slack_app
@@ -215,6 +216,14 @@ async def slack_events(req: Request) -> Response:
     handled = await has_listener(body, headers)
     if handled and kind == "event":
         handled = acts_on_event(payload)
+    raw_event = payload.get("event")
+    event: dict[str, Any] = raw_event if isinstance(raw_event, dict) else {}
+    runtime.note_event(kind, identifier, event.get("channel"), handled)
+    if not handled and identifier == "message":
+        logging.debug(
+            f"Ignoring a message in {event.get('channel')}: not the help channel "
+            f"({env.slack_help_channel})"
+        )
 
     if handled:
         if target and kind == "event" and settings.get("passthrough.copy_all_events"):

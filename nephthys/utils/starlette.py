@@ -31,6 +31,7 @@ from nephthys.utils.env import env
 from nephthys.utils.env import STATIC_DIR
 from nephthys.web import admin
 from nephthys.web import auth
+from nephthys.web import mcp
 from nephthys.web import setup
 from nephthys.web.slack_endpoint import slack_events
 
@@ -175,6 +176,8 @@ app = Starlette(
         ),
         Route(path="/admin/ai/test", endpoint=admin.ai_test, methods=["POST"]),
         Route(path="/admin/faq/check", endpoint=admin.faq_check, methods=["POST"]),
+        Route(path="/admin/mcp/token", endpoint=admin.mcp_token, methods=["POST"]),
+        Route(path="/mcp", endpoint=mcp.endpoint, methods=["GET", "POST", "DELETE"]),
         Route(
             path="/admin/passthrough/test",
             endpoint=admin.passthrough_test,

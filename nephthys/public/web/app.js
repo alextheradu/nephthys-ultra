@@ -554,6 +554,26 @@ document.addEventListener("click", async (e) => {
     });
   }
 
+  const mcpToken = e.target.closest("[data-mcp-token]");
+  if (mcpToken) {
+    const action = mcpToken.dataset.mcpToken;
+    if (action === "revoke") {
+      const sure = await confirmDialog("Revoke the token?", "Anything using it stops working straight away.", "Revoke");
+      if (!sure) return;
+    }
+    await withBusy(mcpToken, async () => {
+      const result = await post("/admin/mcp/token", { action });
+      if (!result.ok) return toast(result.error || "That did not work.", true);
+      if (action === "revoke") {
+        sessionStorage.setItem("toast", "Token revoked.");
+        return location.reload();
+      }
+      $("#mcp-command").textContent = result.command;
+      $("#mcp-result").hidden = false;
+      toast("Token created. Copy the command below.");
+    });
+  }
+
   const saver = e.target.closest("[data-save]");
   if (saver) {
     await withBusy(saver, async () => {
@@ -650,6 +670,11 @@ for (const box of $$("[data-reveals]")) {
   };
   box.addEventListener("change", sync);
   sync();
+}
+
+for (const el of $$("[data-epoch-full]")) {
+  const when = new Date(Number(el.dataset.epochFull) * 1000);
+  el.textContent = `${el.textContent} at ${when.toLocaleTimeString()}`;
 }
 
 // Log times in the reader's timezone

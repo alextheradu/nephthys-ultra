@@ -67,6 +67,7 @@ s("system.setup_user", "user", "", "Who ran setup")
 s("system.slack_app_id", "str", "", "Slack app ID")
 s("system.manifest_hash", "str", "", "Hash of the manifest the Slack app was given")
 s("system.seeded_macros", "bool", False, "Default macros were created")
+s("system.mcp_token_hash", "str", "", "Hash of the debug access token")
 s(
     "system.logo_version",
     "str",
@@ -515,6 +516,14 @@ s(
     True,
     "Lobby and API keys",
     "Any member of the workspace can sign in and create API keys.",
+)
+s(
+    "feature.mcp",
+    "bool",
+    False,
+    "Debug access for AI tools (MCP)",
+    "Lets an AI assistant such as Claude Code read this instance's status, logs "
+    "and settings (never secrets) to help debug it. Needs a token from the Status page.",
 )
 s(
     "feature.heartbeat",
