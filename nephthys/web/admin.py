@@ -431,7 +431,9 @@ async def overview(req: Request, user: User) -> Response:
             )
         )
     recent_query = ConfigChange.select(
-        *ConfigChange.all_columns(), ConfigChange.user.username.as_alias("username")
+        *ConfigChange.all_columns(),
+        ConfigChange.user.username.as_alias("username"),
+        ConfigChange.user.slack_id.as_alias("user_slack_id"),
     )
     # Internal bookkeeping is in History, but is noise on the front page
     recent_query = recent_query.where(ConfigChange.key.not_in(_internal_keys()))
@@ -799,7 +801,8 @@ def _change_view(row: dict[str, Any]) -> dict[str, Any]:
         "new": new,
         "source": row["source"],
         "who": row.get("username")
-        or ("system" if row.get("user") is None else f"user {row['user']}"),
+        or row.get("user_slack_id")
+        or ("system" if row.get("user") is None else "someone"),
         "when": row["created_at"],
         "can_rollback": bool(
             defn
@@ -833,7 +836,9 @@ async def history_page(req: Request, user: User) -> Response:
     search = (req.query_params.get("q") or "").strip()[:100]
     per_page = 50
     query = ConfigChange.select(
-        *ConfigChange.all_columns(), ConfigChange.user.username.as_alias("username")
+        *ConfigChange.all_columns(),
+        ConfigChange.user.username.as_alias("username"),
+        ConfigChange.user.slack_id.as_alias("user_slack_id"),
     )
     if search:
         query = query.where(ConfigChange.key.ilike(f"%{search}%"))

@@ -12,7 +12,11 @@ function toast(message, bad = false) {
   el.className = "toast" + (bad ? " bad" : "");
   el.textContent = message;
   box.append(el);
-  setTimeout(() => el.remove(), bad ? 7000 : 3200);
+  setTimeout(() => {
+    // Leave the way it came in, then go
+    el.classList.add("leaving");
+    setTimeout(() => el.remove(), 250);
+  }, bad ? 7000 : 3200);
 }
 
 async function post(url, data) {
@@ -62,10 +66,12 @@ function confirmDialog(title, text, okLabel = "Delete") {
 async function withBusy(button, work) {
   if (button.disabled) return;
   button.disabled = true;
+  button.setAttribute("aria-busy", "true");
   try {
     return await work();
   } finally {
     button.disabled = false;
+    button.removeAttribute("aria-busy");
   }
 }
 
@@ -704,30 +710,107 @@ function showFormErrors(form, errors) {
     location.reload();
   });
 
-  // Drag to reorder
+  // Reorder by dragging the handle. The row follows the pointer exactly, from
+  // where it was grabbed, and the others move out of its way; on release it
+  // settles into its slot. The handle also takes the arrow keys.
   if (!list) return;
-  let dragged = null;
-  list.addEventListener("dragstart", (e) => {
-    dragged = e.target.closest(".item[data-id]");
-    if (dragged) {
-      dragged.classList.add("dragging");
-      e.dataTransfer.effectAllowed = "move";
-    }
-  });
-  list.addEventListener("dragover", (e) => {
-    const over = e.target.closest(".item[data-id]");
-    if (!dragged || !over || over === dragged) return;
-    e.preventDefault();
-    const after = e.clientY > over.getBoundingClientRect().top + over.offsetHeight / 2;
-    over[after ? "after" : "before"](dragged);
-  });
-  list.addEventListener("dragend", async () => {
-    if (!dragged) return;
-    dragged.classList.remove("dragging");
-    dragged = null;
-    const order = $$(".item[data-id]", list).map((item) => Number(item.dataset.id));
+  const rows = () => $$(".item[data-id]", list);
+  let orderAtStart = "";
+
+  async function saveOrder() {
+    const order = rows().map((item) => Number(item.dataset.id));
+    if (order.join() === orderAtStart) return;
     const result = await post("/admin/macros/reorder", { order });
     toast(result.ok ? "Order saved." : result.error, !result.ok);
+  }
+
+  // Move `item` in the list while keeping every row visually where it is, then
+  // let the displaced rows glide to their new places.
+  function reflow(item, place) {
+    const others = rows().filter((row) => row !== item);
+    const before = new Map(others.map((row) => [row, row.getBoundingClientRect().top]));
+    place();
+    for (const row of others) {
+      const shift = before.get(row) - row.getBoundingClientRect().top;
+      if (!shift) continue;
+      row.style.transition = "none";
+      row.style.transform = `translateY(${shift}px)`;
+      requestAnimationFrame(() => {
+        row.style.transition = "transform 200ms cubic-bezier(0.23, 1, 0.32, 1)";
+        row.style.transform = "";
+      });
+    }
+  }
+
+  list.addEventListener("pointerdown", (e) => {
+    const grip = e.target.closest(".grip");
+    if (!grip || e.button > 0) return;
+    const item = grip.closest(".item[data-id]");
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    orderAtStart = rows().map((row) => row.dataset.id).join();
+    let startY = e.clientY;
+    let slotTop = item.getBoundingClientRect().top;
+    item.classList.remove("settling");
+    item.classList.add("lifted");
+
+    const move = (ev) => {
+      const y = ev.clientY - startY;
+      item.style.transform = `translateY(${y}px)`;
+      const box = item.getBoundingClientRect();
+      const middle = box.top + box.height / 2;
+      const previous = item.previousElementSibling;
+      const next = item.nextElementSibling;
+      // Swaps move the neighbour, never the dragged row: re-inserting the row
+      // being dragged would make the browser drop its pointer capture.
+      let swapped = false;
+      if (previous && previous.matches(".item[data-id]") && middle < previous.getBoundingClientRect().top + previous.offsetHeight / 2) {
+        reflow(item, () => item.after(previous));
+        swapped = true;
+      } else if (next && next.matches(".item[data-id]") && middle > next.getBoundingClientRect().top + next.offsetHeight / 2) {
+        reflow(item, () => item.before(next));
+        swapped = true;
+      }
+      if (swapped) {
+        // The row's slot moved under it: re-base so it stays under the pointer
+        item.style.transform = "";
+        const newTop = item.getBoundingClientRect().top;
+        startY += newTop - slotTop;
+        slotTop = newTop;
+        item.style.transform = `translateY(${ev.clientY - startY}px)`;
+      }
+    };
+    const drop = () => {
+      grip.removeEventListener("pointermove", move);
+      grip.removeEventListener("pointerup", drop);
+      grip.removeEventListener("pointercancel", drop);
+      item.classList.add("settling");
+      item.classList.remove("lifted");
+      item.style.transform = "";
+      item.addEventListener("transitionend", () => item.classList.remove("settling"), { once: true });
+      saveOrder();
+    };
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", drop);
+    grip.addEventListener("pointercancel", drop);
+  });
+
+  let keyTimer = null;
+  list.addEventListener("keydown", (e) => {
+    const grip = e.target.closest(".grip");
+    if (!grip || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+    e.preventDefault();
+    const item = grip.closest(".item[data-id]");
+    const target = e.key === "ArrowUp" ? item.previousElementSibling : item.nextElementSibling;
+    if (!target || !target.matches(".item[data-id]")) return;
+    if (keyTimer === null) orderAtStart = rows().map((row) => row.dataset.id).join();
+    reflow(item, () => (e.key === "ArrowUp" ? target.before(item) : target.after(item)));
+    grip.focus();
+    clearTimeout(keyTimer);
+    keyTimer = setTimeout(() => {
+      keyTimer = null;
+      saveOrder();
+    }, 600);
   });
 })();
 

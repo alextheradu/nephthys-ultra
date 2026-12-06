@@ -5,13 +5,13 @@
 {% for title, detail, href in attention %}
 <a class="banner warn link-banner" href="{{ href }}"><strong>{{ title }}</strong> {{ detail }}</a>
 {% endfor %}
-<div class="tiles">
-  <div class="tile"><span class="status-pill {{ 'good' if slack_state.slack == 'connected' else 'bad' }}"><span class="dot" aria-hidden="true"></span>{{ slack_state.slack | capitalize }}</span><span class="tile-label">Slack{% if slack_state.team %} · {{ slack_state.team }}{% endif %}</span></div>
-  <div class="tile"><span class="tile-value">{{ open_tickets }}</span><span class="tile-label">open tickets</span></div>
-  <div class="tile"><span class="tile-value">{{ total_tickets }}</span><span class="tile-label">tickets in total</span></div>
-  <div class="tile"><span class="tile-value">{{ helpers }}</span><span class="tile-label">helpers</span></div>
-  <div class="tile"><span class="tile-value">{{ macros }}</span><span class="tile-label">macros</span></div>
-</div>
+<dl class="facts">
+  <div><dt class="hc-sr-only">Slack</dt><dd><span class="status-pill {{ 'good' if slack_state.slack == 'connected' else 'bad' }}"><span class="dot" aria-hidden="true"></span>{{ slack_state.slack | capitalize }}{% if slack_state.team and slack_state.slack == 'connected' %} to {{ slack_state.team }}{% endif %}</span></dd></div>
+  <div><dt>open tickets</dt><dd>{{ open_tickets }}</dd></div>
+  <div><dt>tickets in total</dt><dd>{{ total_tickets }}</dd></div>
+  <div><dt>helpers</dt><dd>{{ helpers }}</dd></div>
+  <div><dt>macros</dt><dd>{{ macros }}</dd></div>
+</dl>
 <section class="settings-section">
   <h2>Recent changes</h2>
   {% if recent %}
