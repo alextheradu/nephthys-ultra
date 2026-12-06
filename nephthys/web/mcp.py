@@ -24,7 +24,6 @@ from starlette.responses import Response
 from nephthys import runtime
 from nephthys.config.legacy import legacy_mode
 from nephthys.config.registry import REGISTRY
-from nephthys.config.registry import SECTIONS
 from nephthys.config.store import settings
 from nephthys.database.rows import named
 from nephthys.utils.env import env
@@ -48,9 +47,7 @@ async def create_token(user_id: int | None) -> str:
 
 
 async def revoke_token(user_id: int | None) -> None:
-    await settings.set_many(
-        {"system.mcp_token_hash": ""}, user_id=user_id, source="ui"
-    )
+    await settings.set_many({"system.mcp_token_hash": ""}, user_id=user_id, source="ui")
 
 
 def _authorized(req: Request) -> bool:
@@ -68,7 +65,11 @@ TOOLS: dict[str, tuple[str, dict[str, Any], Tool]] = {}
 
 def tool(name: str, description: str, properties: dict[str, Any] | None = None):
     def register(function: Tool) -> Tool:
-        schema = {"type": "object", "properties": properties or {}, "additionalProperties": False}
+        schema = {
+            "type": "object",
+            "properties": properties or {},
+            "additionalProperties": False,
+        }
         TOOLS[name] = (description, schema, function)
         return function
 
@@ -110,7 +111,8 @@ async def status(arguments: dict[str, Any]) -> Any:
             "connected_at": state.get("connected_at"),
         },
         "jobs": [
-            {"id": job["id"], "next_run": _stamp(job["next_run"])} for job in runtime.jobs()
+            {"id": job["id"], "next_run": _stamp(job["next_run"])}
+            for job in runtime.jobs()
         ],
         "tickets": {
             "total": await Ticket.count(),
@@ -130,6 +132,7 @@ async def status(arguments: dict[str, Any]) -> Any:
             "last_ignored_channel set means the message was in a different channel from the "
             "configured help channel.",
         },
+        "channel_problems": state.get("channel_problems", {}),
         "faq_entries": len(faq.faq_entries),
         "ai_key_set": bool(settings.get("ai.api_key")),
         "user_token_set": bool(settings.get("slack.user_token")),
@@ -145,7 +148,10 @@ async def status(arguments: dict[str, Any]) -> Any:
     "and 'contains' to filter by text.",
     {
         "level": {"type": "string", "enum": ["all", "problems"], "default": "all"},
-        "contains": {"type": "string", "description": "Only lines containing this text (case-insensitive)."},
+        "contains": {
+            "type": "string",
+            "description": "Only lines containing this text (case-insensitive).",
+        },
         "limit": {"type": "integer", "default": 100, "maximum": 400},
     },
 )
@@ -155,7 +161,11 @@ async def logs(arguments: dict[str, Any]) -> Any:
         records = [r for r in records if r["level"] in ("WARNING", "ERROR", "CRITICAL")]
     needle = arguments.get("contains")
     if isinstance(needle, str) and needle:
-        records = [r for r in records if needle.lower() in f"{r['name']} {r['message']}".lower()]
+        records = [
+            r
+            for r in records
+            if needle.lower() in f"{r['name']} {r['message']}".lower()
+        ]
     records = records[-_limit(arguments, 100, 400) :]
     return [
         {
@@ -248,17 +258,26 @@ async def slack_check(arguments: dict[str, Any]) -> Any:
         granted = set((response.headers.get("x-oauth-scopes") or "").split(","))
         result["token"] = "valid"
         result["workspace"] = response.get("team")
-        result["missing_scopes"] = sorted(set(BOT_SCOPES) - granted) if granted - {""} else "unknown"
+        result["missing_scopes"] = (
+            sorted(set(BOT_SCOPES) - granted) if granted - {""} else "unknown"
+        )
     except Exception as e:
         result["token"] = runtime.describe_slack_error(e)
         return result
-    for key in ("channels.help", "channels.tickets", "channels.team", "channels.heartbeat"):
+    for key in (
+        "channels.help",
+        "channels.tickets",
+        "channels.team",
+        "channels.heartbeat",
+    ):
         channel = settings.get(key)
         if not channel:
             result["channels"][key] = "not set"
             continue
         try:
-            info = (await env.slack_client.conversations_info(channel=channel)).get("channel") or {}
+            info = (await env.slack_client.conversations_info(channel=channel)).get(
+                "channel"
+            ) or {}
             result["channels"][key] = {
                 "id": channel,
                 "name": info.get("name"),
@@ -267,10 +286,13 @@ async def slack_check(arguments: dict[str, Any]) -> Any:
                 "private": bool(info.get("is_private")),
             }
         except Exception as e:
-            result["channels"][key] = {"id": channel, "error": runtime.describe_slack_error(e)}
-    result["manifest_up_to_date"] = settings.get("system.manifest_hash") == manifest_hash(
-        current_manifest()
-    )
+            result["channels"][key] = {
+                "id": channel,
+                "error": runtime.describe_slack_error(e),
+            }
+    result["manifest_up_to_date"] = settings.get(
+        "system.manifest_hash"
+    ) == manifest_hash(current_manifest())
     return result
 
 
@@ -320,7 +342,10 @@ async def faq_tool(arguments: dict[str, Any]) -> Any:
         "web_page": settings.get("faq.source_url") or None,
         "last_read": dict(faq.last_refresh),
         "questions_loaded": len(faq.faq_entries),
-        "sample": [{"question": e.question, "link": faq.faq_section_url(e)} for e in faq.faq_entries[:8]],
+        "sample": [
+            {"question": e.question, "link": faq.faq_section_url(e)}
+            for e in faq.faq_entries[:8]
+        ],
     }
 
 
@@ -363,7 +388,10 @@ async def passthrough_log(arguments: dict[str, Any]) -> Any:
 )
 async def reconnect_slack(arguments: dict[str, Any]) -> Any:
     await runtime.connect(announce=False)
-    return {"state": runtime.state.get("slack"), "error": runtime.state.get("slack_error")}
+    return {
+        "state": runtime.state.get("slack"),
+        "error": runtime.state.get("slack_error"),
+    }
 
 
 # ---------------------------------------------------------------- protocol
@@ -372,7 +400,11 @@ def _result(request_id: Any, result: Any) -> dict[str, Any]:
 
 
 def _error(request_id: Any, code: int, message: str) -> dict[str, Any]:
-    return {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}
+    return {
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "error": {"code": code, "message": message},
+    }
 
 
 async def _handle(message: Any) -> dict[str, Any] | None:
@@ -391,7 +423,9 @@ async def _handle(message: Any) -> dict[str, Any] | None:
         return _result(
             request_id,
             {
-                "protocolVersion": wanted if wanted in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
+                "protocolVersion": wanted
+                if wanted in PROTOCOL_VERSIONS
+                else PROTOCOL_VERSIONS[0],
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "nephthys", "version": "1"},
                 "instructions": (
@@ -416,7 +450,9 @@ async def _handle(message: Any) -> dict[str, Any] | None:
     if method == "tools/call":
         name = params.get("name")
         raw_arguments = params.get("arguments")
-        arguments: dict[str, Any] = raw_arguments if isinstance(raw_arguments, dict) else {}
+        arguments: dict[str, Any] = (
+            raw_arguments if isinstance(raw_arguments, dict) else {}
+        )
         if name not in TOOLS:
             return _error(request_id, -32602, f"Unknown tool: {name}")
         try:
@@ -427,17 +463,24 @@ async def _handle(message: Any) -> dict[str, Any] | None:
             logging.exception(f"MCP tool {name} failed")
             return _result(
                 request_id,
-                {"content": [{"type": "text", "text": f"The tool failed: {e}"}], "isError": True},
+                {
+                    "content": [{"type": "text", "text": f"The tool failed: {e}"}],
+                    "isError": True,
+                },
             )
     return _error(request_id, -32601, f"Method not found: {method}")
 
 
 async def endpoint(req: Request) -> Response:
     if legacy_mode() or not settings.get("feature.mcp"):
-        return Response("Debug access is switched off on this instance.", status_code=404)
+        return Response(
+            "Debug access is switched off on this instance.", status_code=404
+        )
     if not _authorized(req):
         return JSONResponse(
-            {"error": "unauthorized"}, status_code=401, headers={"WWW-Authenticate": "Bearer"}
+            {"error": "unauthorized"},
+            status_code=401,
+            headers={"WWW-Authenticate": "Bearer"},
         )
     if req.method != "POST":
         # No server-initiated stream is offered

@@ -531,12 +531,26 @@ async def finish_step(req: Request) -> Response:
                     req.session["user_id"] = user.id if user else None
                     req.session["slack_id"] = slack_id
                     return RedirectResponse("/admin", status_code=303)
+    # Say the channels back by name: an ID pasted for the wrong channel looks
+    # just as valid as the right one
+    chosen = []
+    for key, label, _help, _required in CHANNEL_FIELDS:
+        channel = settings.get(key)
+        if not channel:
+            continue
+        try:
+            info = await env.slack_client.conversations_info(channel=channel)
+            name = "#" + ((info.get("channel") or {}).get("name") or channel)
+        except Exception:
+            name = channel
+        chosen.append((label, name))
     return render(
         req,
         "web/setup_finish.jinja",
         step=3,
         error=error,
         notice=notice,
+        chosen=chosen,
         sign_in_ready=bool(
             settings.get("slack.client_id") and settings.get("slack.client_secret")
         ),

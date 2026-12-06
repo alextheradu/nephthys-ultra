@@ -3,6 +3,14 @@
 {% block card %}
 <h1>Almost there</h1>
 
+{% if chosen %}
+<p>Check these are the channels you meant:</p>
+<ul class="check-list">
+  {% for label, name in chosen %}<li class="good">{{ label }}: <strong>{{ name }}</strong></li>{% endfor %}
+</ul>
+<p><a href="/setup/channels">Change channels</a></p>
+{% endif %}
+
 <section class="option">
   <h2>Start from another instance <span class="hint">optional</span></h2>
   <p>The bot starts with a plain set of messages you can edit later. To copy messages, macros and tags from another instance, upload its export file.</p>

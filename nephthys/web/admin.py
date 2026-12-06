@@ -432,6 +432,8 @@ async def overview(req: Request, user: User) -> Response:
                 "/admin/status",
             )
         )
+    for problem in runtime.state.get("channel_problems", {}).values():
+        attention.append((problem, "", "/admin/s/channels"))
     if settings.get("bot.paused"):
         attention.append(
             ("The bot is paused.", "It is ignoring new messages.", "/admin/status")

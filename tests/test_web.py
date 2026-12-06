@@ -268,6 +268,9 @@ def test_finishing_setup_makes_the_first_admin_and_starts_the_bot(client, slack)
     unlock(client)
     page = client.get("/setup/finish")
     assert page.status_code == 200 and "Sign in with Slack and finish" in page.text
+    assert (
+        "Help channel: <strong>#random</strong>" in page.text
+    )  # named back, to catch a wrong ID
     done = sign_in(client, slack, "U0SETUP", keep_session=True)
     assert done.headers["location"] == "/admin"
     assert settings.get("setup.complete") is True
@@ -2435,3 +2438,29 @@ def test_mcp_token_can_be_replaced_revoked_and_switched_off(client, slack):
         ).status_code
         == 403
     )
+
+
+def test_changing_a_channel_makes_the_bot_join_it(client, slack):
+    sign_in(client, slack, "U0CREATOR")
+    from nephthys import runtime
+
+    slack.channels["C0NEWHELP1"] = {"name": "new-help", "is_member": False}
+    api(client, "/admin/save", {"values": {"channels.help": "C0NEWHELP1"}})
+    for _ in range(60):
+        if slack.called("conversations.join"):
+            break
+        time.sleep(0.05)
+    assert {"channel": "C0NEWHELP1"} in slack.called("conversations.join")
+
+    # a private channel cannot be joined: say so instead
+    slack.calls.clear()
+    api(client, "/admin/save", {"values": {"channels.help": "C0PRIVATE1"}})
+    for _ in range(60):
+        if runtime.state["channel_problems"]:
+            break
+        time.sleep(0.05)
+    assert "invite the bot" in runtime.state["channel_problems"]["channels.help"]
+    assert slack.called("conversations.join") == []
+    assert "invite the bot" in client.get("/admin").text
+    slack.channels["C0PUBLIC01"]["is_member"] = True
+    api(client, "/admin/save", {"values": {"channels.help": "C0PUBLIC01"}})

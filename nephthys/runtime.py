@@ -121,6 +121,7 @@ CONNECTION_KEYS = {
     "channels.help",
     "channels.team",
     "channels.tickets",
+    "channels.heartbeat",
     "setup.complete",
 }
 
@@ -257,7 +258,12 @@ async def connect(announce: bool = True) -> None:
             schedule_jobs()
             return
 
-        for step in (update_helpers, seed_default_macros, refresh_faq_entries):
+        for step in (
+            join_channels,
+            update_helpers,
+            seed_default_macros,
+            refresh_faq_entries,
+        ):
             try:
                 await step()
             except Exception:
@@ -279,6 +285,48 @@ async def connect(announce: bool = True) -> None:
                 await send_heartbeat(env.transcript.heartbeat_online)
             except Exception as e:
                 logging.warning(f"Could not post to the heartbeat channel: {e}")
+
+
+CHANNEL_KEYS = (
+    "channels.help",
+    "channels.tickets",
+    "channels.team",
+    "channels.heartbeat",
+)
+# Channels the bot is configured for but not in, and why: shown on the Status page
+state["channel_problems"] = {}
+
+
+async def join_channels() -> None:
+    """Join the configured channels the bot is not in yet.
+
+    A bot can join public channels by itself. Private ones need someone to
+    invite it, so those are recorded as problems instead."""
+    problems: dict[str, str] = {}
+    for key in CHANNEL_KEYS:
+        channel = settings.get(key)
+        if not channel:
+            continue
+        try:
+            info = (await env.slack_client.conversations_info(channel=channel)).get(
+                "channel"
+            ) or {}
+            if info.get("is_member"):
+                continue
+            name = "#" + (info.get("name") or channel)
+            if info.get("is_private"):
+                problems[key] = (
+                    f"The bot is not in {name}. It is private: invite the bot there."
+                )
+                continue
+            await env.slack_client.conversations_join(channel=channel)
+            logging.info(f"Joined {name} ({channel})")
+        except Exception as e:
+            problems[key] = (
+                f"The bot could not join {channel}: {describe_slack_error(e)}"
+            )
+            logging.warning(problems[key])
+    state["channel_problems"] = problems
 
 
 async def team_id() -> str | None:
