@@ -1029,3 +1029,151 @@ for _name, _what in BUILTIN_MACROS.items():
         "Separated by spaces, without the question mark.",
         depends_on=f"macro.{_name}.enabled",
     )
+
+# ---------------------------------------------------------------------------
+# App Home: the bot's home tab in Slack
+# ---------------------------------------------------------------------------
+HOME_TABS = {
+    "dashboard": ("Dashboard", "Ticket chart and leaderboard"),
+    "assigned-tickets": (
+        "Assigned Tickets",
+        "Open tickets assigned to the person looking",
+    ),
+    "team-tags": ("Team Tags", "Where helpers subscribe to team tags"),
+    "category-tags": ("Category Tags", "The categories the AI sorts tickets into"),
+    "my-stats": ("My Stats", "The person's own numbers"),
+    "macros": ("Macros", "The reply macros helpers can use"),
+}
+
+
+def _tab_order(value: str) -> None:
+    ids = value.split()
+    if sorted(ids) != sorted(HOME_TABS):
+        raise SettingError("Must list every tab exactly once")
+
+
+def _short(value: str) -> None:
+    if not value.strip():
+        raise SettingError("Cannot be empty")
+    if len(value) > 40:
+        raise SettingError("Too long (40 characters at most)")
+
+
+section(
+    "home_tabs",
+    "Tabs",
+    "Which tabs the bot's App Home shows in Slack, their names and their order.",
+    page="home",
+)
+s(
+    "home.tab_order",
+    "str",
+    " ".join(HOME_TABS),
+    "Tab order",
+    validate=_tab_order,
+)
+for _id, (_label, _what) in HOME_TABS.items():
+    s(f"home.tab.{_id}.enabled", "bool", True, f"Show {_label}", _what)
+    s(f"home.tab.{_id}.label", "str", _label, f"Name of {_label}", validate=_short)
+
+section(
+    "home_options",
+    "Options",
+    "",
+    page="home",
+)
+s(
+    "home.settings_link",
+    "bool",
+    True,
+    "Show an Open settings button",
+    "Helpers and admins get a button in the App Home that opens this site.",
+)
+s(
+    "home.manage_in_slack",
+    "bool",
+    False,
+    "Also allow editing macros and category tags from Slack",
+    "Off: the App Home lists them and links here to change them. This site has "
+    "previews, checks for clashing names and history; the Slack forms do not.",
+)
+
+section(
+    "msg_home",
+    "App Home wording",
+    "The headings and notes in the App Home. Slack emoji like :wave: work.",
+    admin_only=False,
+    page="home",
+    export_group="messages",
+)
+for _name, _default, _label, _placeholders in (
+    ("home_title", "{app_title}", "Title at the top", ()),
+    ("home_settings_button", "Open settings", "Settings button", ()),
+    ("home_loading", ":hourglass_flowing_sand: loading...", "While a tab loads", ()),
+    ("home_dashboard_heading", "Tickets", "Dashboard heading", ()),
+    ("home_no_chart", "No ticket chart to show yet.", "When there is no chart", ()),
+    ("home_leaderboard_heading", "Leaderboard", "Leaderboard heading", ()),
+    ("home_assigned_heading", "Your assigned tickets", "Assigned tickets heading", ()),
+    ("home_assigned_empty_title", "No assigned tickets", "Nothing assigned: title", ()),
+    (
+        "home_assigned_empty",
+        "You don't have any assigned tickets right now.",
+        "Nothing assigned: text",
+        (),
+    ),
+    ("home_not_helper_title", "You're not a helper", "Not a helper: title", ()),
+    (
+        "home_not_helper",
+        "Only helpers can be assigned tickets, so there is nothing for you here.",
+        "Not a helper: text",
+        (),
+    ),
+    ("home_view_ticket_button", "View ticket", "View ticket button", ()),
+    ("home_team_tags_heading", "Team tags", "Team tags heading", ()),
+    (
+        "home_team_tags_intro",
+        "Subscribe to a tag to get a DM when a ticket is given it.",
+        "Team tags intro",
+        (),
+    ),
+    ("home_team_tags_empty", "There are no team tags yet.", "No team tags", ()),
+    ("home_subscribe_button", "Subscribe", "Subscribe button", ()),
+    ("home_unsubscribe_button", "Unsubscribe", "Unsubscribe button", ()),
+    ("home_category_tags_heading", "Category tags", "Category tags heading", ()),
+    (
+        "home_category_tags_intro",
+        "The AI picks one of these for each new ticket.",
+        "Category tags intro",
+        (),
+    ),
+    (
+        "home_category_tags_empty",
+        "There are no category tags yet.",
+        "No category tags",
+        (),
+    ),
+    ("home_macros_heading", "Macros", "Macros heading", ()),
+    (
+        "home_macros_intro",
+        "Type one of these in a ticket thread to send its reply.",
+        "Macros intro",
+        (),
+    ),
+    ("home_macros_empty", "There are no reply macros yet.", "No macros", ()),
+    (
+        "home_manage_on_site",
+        "Add or change these on <{settings_url}|the bot's website>.",
+        "Link to this site",
+        ("settings_url",),
+    ),
+    ("home_stats_heading", "Your stats", "My Stats heading", ()),
+    (
+        "home_stats",
+        "*{closed}* tickets resolved with your help, *{closed_week}* in the last 7 days.\n"
+        "*{assigned}* open tickets assigned to you.\n"
+        "*{opened}* questions asked by you.",
+        "My Stats text",
+        ("closed", "closed_week", "assigned", "opened"),
+    ),
+):
+    msg(_name, _default, _label, placeholders=_placeholders)

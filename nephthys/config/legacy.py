@@ -73,6 +73,7 @@ def collect_from_env(environ: Mapping[str, str] | None = None) -> dict[str, Any]
     values["feature.flaron"] = True
     values["feature.promote_guests"] = True
     values["permissions.tag_editors"] = "admins"
+    values["home.manage_in_slack"] = True
     if environ.get("SLACK_APP_TOKEN"):
         values["slack.socket_mode"] = True
     return values

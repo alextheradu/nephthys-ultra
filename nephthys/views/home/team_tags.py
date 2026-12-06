@@ -3,6 +3,7 @@ import logging
 from nephthys.database.tables import TeamTag
 from nephthys.database.tables import User
 from nephthys.database.tables import UserTagSubscription
+from nephthys.utils.env import env
 from nephthys.utils.permissions import can_edit_tags
 from nephthys.views.home import AppHomeView
 from nephthys.views.home.components.header import get_header
@@ -21,7 +22,7 @@ async def get_team_tags_view(user: User | None) -> dict:
                 "type": "section",
                 "text": {
                     "type": "mrkdwn",
-                    "text": f":rac_nooo: i couldn't scrounge up any tags{', you can make a new one below though' if is_admin else ''}",
+                    "text": str(env.transcript.home_team_tags_empty),
                 },
             }
         )
@@ -45,19 +46,23 @@ async def get_team_tags_view(user: User | None) -> dict:
                 "type": "section",
                 "text": {
                     "type": "mrkdwn",
-                    "text": f"*{tag.name}* - {''.join(stringified_subs) if stringified_subs else ':rac_nooo: no subscriptions'}",
+                    "text": f"*{tag.name}* - {' '.join(stringified_subs) if stringified_subs else '_nobody subscribed_'}",
                 },
                 "accessory": (
                     {
                         "type": "button",
                         "text": {
                             "type": "plain_text",
-                            "text": f":rac_cute: {'subscribe' if user.id not in subs else 'unsubscribe'}",
+                            "text": str(
+                                env.transcript.home_subscribe_button
+                                if user.slack_id not in subs
+                                else env.transcript.home_unsubscribe_button
+                            )[:75],
                             "emoji": True,
                         },
                         "action_id": "tag-subscribe",
                         "value": f"{tag.id};{tag.name}",
-                        "style": "primary" if user.id not in subs else "danger",
+                        "style": "primary" if user.slack_id not in subs else "danger",
                     }
                     if user and is_helper
                     else {}
@@ -73,7 +78,7 @@ async def get_team_tags_view(user: User | None) -> dict:
                 "type": "header",
                 "text": {
                     "type": "plain_text",
-                    "text": ":rac_info: Manage Team Tags",
+                    "text": str(env.transcript.home_team_tags_heading)[:150],
                     "emoji": True,
                 },
             },
@@ -81,15 +86,7 @@ async def get_team_tags_view(user: User | None) -> dict:
                 "type": "section",
                 "text": {
                     "type": "mrkdwn",
-                    "text": (
-                        ":rac_thumbs: here you can manage tags and your subscriptions"
-                        if is_admin
-                        else (
-                            ":rac_thumbs: here you can manage your tag subscriptions"
-                            if is_helper
-                            else ":rac_thumbs: note: you're not a helper, so you can only view tags"
-                        )
-                    ),
+                    "text": str(env.transcript.home_team_tags_intro),
                 },
             },
             {"type": "section", "text": {"type": "plain_text", "text": " "}},
@@ -106,7 +103,7 @@ async def get_team_tags_view(user: User | None) -> dict:
                         "type": "button",
                         "text": {
                             "type": "plain_text",
-                            "text": ":rac_cute: add a tag?",
+                            "text": "Add a tag",
                             "emoji": True,
                         },
                         "action_id": "create-team-tag",

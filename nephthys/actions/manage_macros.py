@@ -9,10 +9,13 @@ from nephthys.database.tables import Macro
 from nephthys.database.tables import User
 from nephthys.events.app_home_opened import open_app_home
 from nephthys.views.home import AppHomeView
+from nephthys.views.home import manage_in_slack
 from nephthys.views.modals.edit_macro import get_edit_macro_modal
 
 
 async def _is_authorized(slack_id: str) -> bool:
+    if not manage_in_slack():
+        return False
     user = await User.objects().where(User.slack_id == slack_id).first()
     return bool(user and (user.helper or user.admin))
 

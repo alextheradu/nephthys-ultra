@@ -7,7 +7,7 @@
   <p>Helpers type <code>?name</code> in a ticket thread and the bot replies with the message. Drag the handle to reorder.</p>
   <button type="button" class="button primary" data-macro-new>Add a macro</button>
 </div>
-<ul class="item-list" id="macro-list">
+<ul class="item-list sortable" id="macro-list">
   {% for m in macros %}
   <li class="item {{ '' if m.enabled else 'off' }}" data-id="{{ m.id }}" data-macro="{{ m | tojson_safe | forceescape }}">
     <button type="button" class="grip" aria-label="Move ?{{ m.name }}. Drag, or use the up and down arrow keys.">⋮⋮</button>

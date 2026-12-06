@@ -12,7 +12,7 @@ def get_loading_view(home_type: AppHomeView):
                 "type": "section",
                 "text": {
                     "type": "mrkdwn",
-                    "text": ":hourglass_flowing_sand: loading...",
+                    "text": str(env.transcript.home_loading),
                 },
             },
             {

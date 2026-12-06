@@ -24,6 +24,9 @@ channel's managers are admins too. The Users page says whether that is working.
 - **Macros.** Replies helpers trigger by typing `?name` in a thread. Add your
   own, give them other names, reorder them, switch the built-in ones off.
 - **Tags.** Team tags and category tags.
+- **App Home.** The bot's home tab in Slack: which tabs it shows, their names
+  and order, an "Open settings" button for the team, every heading and note in
+  it, and whether macros and category tags can also be edited from Slack.
 - **Features.** A switch for every part of the bot, with its numbers next to it.
   Also where you upload the bot's **logo**: it is shown on this site and used as
   the picture on the bot's Slack messages. (Slack does not let an app change its

@@ -270,11 +270,8 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--h
   display: flex; align-items: center; gap: var(--hc-space-3);
   background: var(--hc-surface); border: var(--card-border); border-radius: var(--hc-radius-card);
   padding: var(--hc-space-3) var(--hc-space-4);
-  transition: box-shadow var(--hc-duration-base) var(--hc-ease-standard), transform var(--hc-duration-base) var(--hc-ease-out);
+  transition: box-shadow var(--hc-duration-base) var(--hc-ease-standard);
 }
-#macro-list .item { touch-action: pan-y; }
-#macro-list .item.lifted { box-shadow: var(--hc-shadow-popover); position: relative; z-index: 3; transition: box-shadow var(--hc-duration-base) var(--hc-ease-standard); cursor: grabbing; }
-#macro-list .item.settling { transition: transform var(--hc-duration-medium) var(--hc-ease-out), box-shadow var(--hc-duration-medium) var(--hc-ease-standard); }
 .settings-section .item-list { gap: 0; }
 .settings-section .item { background: none; border: 0; border-top: var(--card-border); border-radius: 0; padding-inline: 0; }
 .settings-section .item:first-child { border-top: 0; }
@@ -436,3 +433,13 @@ input[type="file"]::file-selector-button {
 input[type="file"]::file-selector-button:hover { background: var(--hc-surface-hover); }
 
 .sidebar { padding-bottom: var(--hc-space-8); }
+
+/* ------------------------------------------------------------ sortable rows (macros, App Home tabs) */
+.sortable .item { touch-action: pan-y; }
+/* No transform transition while lifted: the row must sit exactly under the pointer */
+.sortable .item.lifted { transition: box-shadow var(--hc-duration-base) var(--hc-ease-standard); box-shadow: var(--hc-shadow-popover); position: relative; z-index: 3; cursor: grabbing; background: var(--hc-background); border-radius: var(--hc-radius-card); }
+.sortable .item.settling { transition: transform var(--hc-duration-medium) var(--hc-ease-out), box-shadow var(--hc-duration-medium) var(--hc-ease-standard); }
+.tab-row { flex-wrap: wrap; padding-block: var(--hc-space-3) !important; }
+.tab-row .field { padding: 0; border: 0; margin: 0; }
+.tab-row .tab-name { flex: 1; min-width: 11rem; max-width: 18rem; }
+.tab-row .tab-what { flex: 2; min-width: 12rem; }

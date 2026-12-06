@@ -1965,3 +1965,214 @@ def test_tickets_use_the_logo_and_removing_it_goes_back_to_normal(client, slack)
     assert settings.get("system.logo_version") == ""
     assert client.get("/assets/logo").status_code == 404
     assert "/assets/logo" not in client.get("/admin").text
+
+
+# ---------------------------------------------------------------------------
+# The App Home in Slack
+# ---------------------------------------------------------------------------
+def open_home(client, slack, user: str, tab: str | None = None) -> dict:
+    """Open the App Home as `user` (optionally clicking a tab) and return the
+    last view the bot published for them."""
+    slack.calls.clear()
+    if tab is None:
+        slack_event(
+            client,
+            {
+                "type": "app_home_opened",
+                "user": user,
+                "tab": "home",
+                "channel": "D0HOME",
+            },
+        )
+    else:
+        from urllib.parse import urlencode
+
+        payload = {
+            "type": "block_actions",
+            "team": {"id": "T0TEAM"},
+            "user": {"id": user},
+            "actions": [{"action_id": tab, "type": "button"}],
+        }
+        slack_post(
+            client,
+            urlencode({"payload": json.dumps(payload)}).encode(),
+            "application/x-www-form-urlencoded",
+        )
+
+    def loaded():
+        views = [
+            p["view"] for p in slack.called("views.publish") if p.get("user_id") == user
+        ]
+        views = [json.loads(v) if isinstance(v, str) else v for v in views]
+        return next(
+            (v for v in reversed(views) if "loading" not in json.dumps(v)), None
+        )
+
+    deadline = time.monotonic() + 6
+    while time.monotonic() < deadline:
+        view = loaded()
+        if view:
+            return view
+        time.sleep(0.05)
+    raise AssertionError("the App Home was not published")
+
+
+def tab_buttons(view: dict) -> list[dict]:
+    actions = next(b for b in view["blocks"] if b["type"] == "actions")
+    return actions["elements"]
+
+
+def test_app_home_tabs_follow_the_settings(client, slack):
+    sign_in(client, slack, "U0CREATOR")
+    page = client.get("/admin/s/home")
+    assert page.status_code == 200 and 'id="tab-list"' in page.text
+
+    default = open_home(client, slack, "U0HELPER", "team-tags")
+    labels = [b["text"]["text"] for b in tab_buttons(default)]
+    assert labels[:6] == [
+        "Dashboard",
+        "Assigned Tickets",
+        "Team Tags",
+        "Category Tags",
+        "My Stats",
+        "Macros",
+    ]
+    assert (
+        "rac_" not in json.dumps(default) and "heidi" not in json.dumps(default).lower()
+    )
+
+    saved = api(
+        client,
+        "/admin/save",
+        {
+            "values": {
+                "home.tab_order": "macros team-tags my-stats dashboard assigned-tickets category-tags",
+                "home.tab.dashboard.enabled": False,
+                "home.tab.category-tags.enabled": False,
+                "home.tab.macros.label": "Quick replies",
+                "msg.home_title": ":wave: {app_title} help desk",
+            }
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    view = open_home(client, slack, "U0HELPER", "team-tags")
+    labels = [b["text"]["text"] for b in tab_buttons(view)]
+    assert labels[:4] == ["Quick replies", "Team Tags", "My Stats", "Assigned Tickets"]
+    assert view["blocks"][0]["text"]["text"] == ":wave: Test Bot help desk"
+
+    # a tab that was switched off cannot be opened, even from an old button
+    fallback = open_home(client, slack, "U0HELPER", "dashboard")
+    assert "Quick replies" in json.dumps(fallback) and "Leaderboard" not in json.dumps(
+        fallback
+    )
+
+    for bad in (
+        "dashboard macros",
+        "dashboard dashboard macros team-tags my-stats assigned-tickets category-tags",
+        "nope",
+    ):
+        refused = api(client, "/admin/save", {"values": {"home.tab_order": bad}})
+        assert refused.status_code == 400, bad
+    assert (
+        api(
+            client, "/admin/save", {"values": {"home.tab.macros.label": " "}}
+        ).status_code
+        == 400
+    )
+
+
+def test_app_home_links_helpers_to_the_site_and_nobody_else(client, slack):
+    helper = tab_buttons(open_home(client, slack, "U0HELPER", "team-tags"))
+    link = [b for b in helper if b.get("url")]
+    assert (
+        link
+        and link[0]["url"] == "https://testserver/admin"
+        and link[0]["text"]["text"] == "Open settings"
+    )
+    outsider = tab_buttons(open_home(client, slack, "U0ASKER", "team-tags"))
+    assert not [b for b in outsider if b.get("url")]
+
+    sign_in(client, slack, "U0CREATOR")
+    api(client, "/admin/save", {"values": {"home.settings_link": False}})
+    assert not [
+        b
+        for b in tab_buttons(open_home(client, slack, "U0HELPER", "team-tags"))
+        if b.get("url")
+    ]
+    api(client, "/admin/save", {"values": {"home.settings_link": True}})
+
+
+def test_app_home_macros_are_read_only_unless_slack_editing_is_on(client, slack):
+    view = json.dumps(open_home(client, slack, "U0HELPER", "macros"))
+    assert "?faq" in view and "https://testserver/admin" in view
+    assert "edit-macro" not in view and "add-macro" not in view
+    sign_in(client, slack, "U0CREATOR")
+    api(client, "/admin/save", {"values": {"home.manage_in_slack": True}})
+    view = json.dumps(open_home(client, slack, "U0HELPER", "macros"))
+    assert "edit-macro" in view and "add-macro" in view
+    # people outside the team never get the buttons
+    assert "edit-macro" not in json.dumps(open_home(client, slack, "U0ASKER", "macros"))
+    api(client, "/admin/save", {"values": {"home.manage_in_slack": False}})
+
+
+def test_app_home_my_stats_shows_real_numbers_in_configured_words(client, slack):
+    sign_in(client, slack, "U0CREATOR")
+    api(
+        client,
+        "/admin/save",
+        {
+            "values": {
+                "msg.home_stats": "closed {closed}, week {closed_week}, open {assigned}, asked {opened}"
+            }
+        },
+    )
+    helper = json.dumps(open_home(client, slack, "U0HELPER", "my-stats"))
+    # credit goes to whoever actually answered; nobody did in these tests
+    assert "closed 0, week 0, open 0, asked 0" in helper
+
+    async def credit_helper():
+        from nephthys.database.tables import Ticket
+        from nephthys.database.tables import User
+
+        helper_row = await User.objects().where(User.slack_id == "U0HELPER").first()
+        assert helper_row
+        await Ticket.update({Ticket.closed_by: helper_row.id}).where(
+            Ticket.msg_ts == "1700000100.000100"
+        )
+
+    run(client, credit_helper)
+    helper = json.dumps(open_home(client, slack, "U0HELPER", "my-stats"))
+    assert "closed 1, week 1, open 0, asked 0" in helper
+    asker = json.dumps(open_home(client, slack, "U0ASKER", "my-stats"))
+    assert "closed 0, week 0, open 0, asked 2" in asker
+    assert (
+        api(client, "/admin/save", {"values": {"msg.home_stats": "{nope}"}}).status_code
+        == 400
+    )
+
+
+def test_app_home_wording_is_editable_by_helpers_but_tabs_are_not(client, slack):
+    sign_in(client, slack, "U0HELPER")
+    page = client.get("/admin/s/home")
+    assert (
+        page.status_code == 200
+        and "App Home wording" in page.text
+        and 'id="tab-list"' not in page.text
+    )
+    assert (
+        api(
+            client,
+            "/admin/save",
+            {"values": {"msg.home_team_tags_intro": "pick your tags"}},
+        ).status_code
+        == 200
+    )
+    assert (
+        api(
+            client, "/admin/save", {"values": {"home.tab.macros.enabled": False}}
+        ).status_code
+        == 403
+    )
+    assert "pick your tags" in json.dumps(
+        open_home(client, slack, "U0HELPER", "team-tags")
+    )

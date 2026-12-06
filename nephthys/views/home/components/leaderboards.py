@@ -5,6 +5,7 @@ from blockkit import Header
 from blockkit import Section
 from blockkit import Text
 
+from nephthys.utils.env import env
 from nephthys.utils.stats import calculate_daily_stats
 from nephthys.utils.stats import calculate_overall_stats
 from nephthys.utils.stats import leaderboard_name
@@ -77,8 +78,8 @@ async def get_leaderboard_components():
                 f"Hang time: {avg_prev_day_hang_time_str}",
             )
         ),
-        Header(":rac_lfg: leaderboard"),
+        Header(str(env.transcript.home_leaderboard_heading)[:150]),
         Section()
-        .add_field(Text(f"*:summer25: overall*\n{overall_leaderboard_str}"))
-        .add_field(Text(f"*:mc-clock: past 24 hours*\n{prev_day_leaderboard_str}")),
+        .add_field(Text(f"*Overall*\n{overall_leaderboard_str}"))
+        .add_field(Text(f"*Past 24 hours*\n{prev_day_leaderboard_str}")),
     ]

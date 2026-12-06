@@ -189,6 +189,13 @@ for view in AppHomeView:
     app.action(view.id)(manage_home_switcher)
 
 
+@app.action("open-settings")
+@app.action(re.compile(r"view-ticket-.+"))
+async def handle_link_button(ack: AsyncAck):
+    """Link buttons open their URL in Slack; the click only needs acknowledging."""
+    await ack()
+
+
 @app.action(re.compile(r"assigned-tickets-page-\d+"))
 async def handle_assigned_tickets_page(
     ack: AsyncAck, body: Dict[str, Any], client: AsyncWebClient

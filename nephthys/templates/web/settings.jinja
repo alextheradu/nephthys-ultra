@@ -49,6 +49,33 @@ Slack formatting works: <code>*bold*</code>, <code>_italic_</code>, <code>&lt;ht
 </section>
 {% endif %}
 
+{% if page_id == "home" and tabs is defined %}
+<section class="settings-section" id="s-home_tabs">
+  <h2>Tabs</h2>
+  <p class="section-intro">Switch tabs on or off, rename them, and drag the handle to change their order.</p>
+  <ul class="item-list sortable" id="tab-list" data-order-key="home.tab_order">
+    {% for t in tabs %}
+    <li class="item tab-row" data-id="{{ t.id }}">
+      <button type="button" class="grip" aria-label="Move the {{ t.label }} tab. Drag, or use the up and down arrow keys.">⋮⋮</button>
+      <div class="field" data-key="home.tab.{{ t.id }}.enabled" data-type="bool" data-label="{{ t.label }}" id="f-home.tab.{{ t.id }}.enabled">
+        <input type="checkbox" class="switch" data-input {% if t.enabled %}checked{% endif %} aria-label="Show the {{ t.label }} tab">
+        <p class="field-error" data-error hidden></p>
+      </div>
+      <div class="field tab-name" data-key="home.tab.{{ t.id }}.label" data-type="str" data-label="{{ t.label }}" id="f-home.tab.{{ t.id }}.label">
+        <input type="text" data-input value="{{ t.label }}" maxlength="40" aria-label="Name of this tab">
+        <p class="field-error" data-error hidden></p>
+      </div>
+      <span class="hint tab-what">{{ t.what }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  <div class="field" data-key="home.tab_order" data-type="str" data-label="Tab order" id="f-home.tab_order" hidden>
+    <input type="text" data-input value="{{ tab_order }}">
+    <p class="field-error" data-error hidden></p>
+  </div>
+</section>
+{% endif %}
+
 {% if page_id == "features" %}
 <section class="settings-section" id="logo">
   <h2>Logo</h2>

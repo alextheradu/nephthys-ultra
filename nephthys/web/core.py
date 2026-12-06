@@ -37,6 +37,7 @@ NAV: list[tuple[str, str, str]] = [
     ("/admin/s/messages", "Messages", "helper"),
     ("/admin/macros", "Macros", "helper"),
     ("/admin/tags", "Tags", "helper"),
+    ("/admin/s/home", "App Home", "helper"),
     ("/admin/s/features", "Features", "admin"),
     ("/admin/s/ai", "AI", "admin"),
     ("/admin/s/channels", "Channels", "admin"),

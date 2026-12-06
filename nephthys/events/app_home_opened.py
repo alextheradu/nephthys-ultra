@@ -10,6 +10,8 @@ from slack_sdk.web.async_client import AsyncWebClient
 from nephthys.database.tables import User
 from nephthys.utils.performance import perf_timer
 from nephthys.views.home import AppHomeView
+from nephthys.views.home import default_view
+from nephthys.views.home import enabled_views
 from nephthys.views.home.assigned import get_assigned_tickets_view
 from nephthys.views.home.category_tags import get_category_tags_view
 from nephthys.views.home.dashboard import get_dashboard_view
@@ -26,7 +28,7 @@ class RequestedView:
     page: int | None = None
 
 
-DEFAULT_VIEW = AppHomeView.DASHBOARD
+DEFAULT_VIEW = AppHomeView.DASHBOARD  # kept for imports; see default_view()
 
 
 async def on_app_home_opened(event: dict[str, Any], client: AsyncWebClient):
@@ -43,9 +45,9 @@ async def on_app_home_opened(event: dict[str, Any], client: AsyncWebClient):
             logging.error(
                 f"Invalid app_home_last_view in DB for user_id={user.id} last_view={user.app_home_last_view}"
             )
-            initial_view = DEFAULT_VIEW
+            initial_view = default_view()
     else:
-        initial_view = DEFAULT_VIEW
+        initial_view = default_view()
     await open_app_home(initial_view, client, slack_id)
 
 
@@ -68,6 +70,9 @@ async def open_app_home(
     user_id: str,
     page: int | None = None,
 ):
+    if home_type not in enabled_views():
+        # The tab was switched off since this person last looked
+        home_type = default_view()
     last_requested_views[user_id] = RequestedView(home_type, page)
     loading_view = get_loading_view(home_type)
     try:

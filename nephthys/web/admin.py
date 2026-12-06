@@ -63,6 +63,10 @@ PAGES = {
     "slack": ("Slack app", "The Slack app this bot runs as."),
     "passthrough": ("Passthrough", "Use the same Slack app for your own code."),
     "integrations": ("Integrations", "Other services and logging."),
+    "home": (
+        "App Home",
+        "The bot's home tab in Slack: which tabs it has and what they say.",
+    ),
 }
 MACRO_NAME = re.compile(r"^[a-z0-9_-]{1,50}$")
 SLUG = re.compile(r"^[a-z0-9_]{1,100}$")
@@ -168,6 +172,30 @@ async def settings_page(req: Request, user: User) -> Response:
             if app_id
             else "https://api.slack.com/apps",
         }
+    if page_id == "home":
+        # The tab list is one widget (order, switch and name per tab), not a
+        # run of separate fields
+        tab_section = next((x for x in sections if x["id"] == "home_tabs"), None)
+        if tab_section:
+            from nephthys.config.definitions import HOME_TABS
+
+            sections = [x for x in sections if x["id"] != "home_tabs"]
+            order = [
+                i for i in settings.get("home.tab_order").split() if i in HOME_TABS
+            ]
+            order += [i for i in HOME_TABS if i not in order]
+            extra = {
+                "tab_order": " ".join(order),
+                "tabs": [
+                    {
+                        "id": i,
+                        "what": HOME_TABS[i][1],
+                        "enabled": settings.get(f"home.tab.{i}.enabled"),
+                        "label": settings.get(f"home.tab.{i}.label"),
+                    }
+                    for i in order
+                ],
+            }
     if page_id == "passthrough":
         extra = {
             "log": named(
