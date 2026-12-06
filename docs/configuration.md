@@ -75,7 +75,10 @@ events to the same bot.
   handler for but ignores, such as messages outside the help channel. Tick
   "also copy events Nephthys handles" to receive everything.
 - Add the scopes, commands and events your code needs in **Slack app, Extra
-  manifest**. It is merged into the manifest Nephthys generates.
+  manifest**. It is merged into the manifest Nephthys generates. To fill it in
+  from an app you already have, paste that app's manifest under "Already have
+  a Slack app?" on the same page: it adds what Nephthys needs, shows what
+  changed, and can save the rest of your manifest as the extra manifest.
 - Passthrough needs Slack to call this site, so it does not work in socket
   mode.
 

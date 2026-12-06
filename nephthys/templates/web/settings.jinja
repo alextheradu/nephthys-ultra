@@ -1,5 +1,6 @@
 {% extends "web/base.jinja" %}
 {% from "web/_fields.jinja" import sections_form %}
+{% from "web/_manifest_merge.jinja" import manifest_merge %}
 {% block content %}
 <div class="page-head">
   <h1>{{ title }}</h1>
@@ -29,6 +30,7 @@ Slack formatting works: <code>*bold*</code>, <code>_italic_</code>, <code>&lt;ht
     <button type="button" class="button small copy" data-copy="#manifest">Copy</button>
     <pre id="manifest">{{ manifest }}</pre>
   </div>
+  {{ manifest_merge("/admin/slack/manifest/merge", can_save=True) }}
   <div class="row">
     {% if can_push_manifest %}<button type="button" class="button primary" data-post="/admin/slack/manifest" data-done="Slack app updated." data-reload>Update the Slack app now</button>{% endif %}
     {% if manifest_stale %}<button type="button" class="button" data-post="/admin/slack/manifest" data-body='{"mark_only": true}' data-done="Marked as up to date." data-reload>I have pasted it</button>{% endif %}

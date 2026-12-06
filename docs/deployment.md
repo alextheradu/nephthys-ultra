@@ -79,7 +79,10 @@ in; existing API keys keep working.
    - paste the Slack app's client ID and client secret (Basic Information), so
      Sign in with Slack works;
    - copy the manifest shown there into the Slack app's App Manifest page, so
-     it gains the sign-in redirect URL and the message shortcuts;
+     it gains the sign-in redirect URL and the message shortcuts. If the app
+     has scopes, commands or events of its own, use "Already have a Slack app?"
+     under the manifest instead: paste the app's current manifest and you get
+     it back with only what Nephthys needs added, the changes highlighted;
    - make yourself an admin if you are not the old `SLACK_MAINTAINER_ID`.
 4. The Status page then lists the old environment variables you can delete.
 

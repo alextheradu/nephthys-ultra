@@ -43,7 +43,10 @@ from nephthys.database.tables import Ticket
 from nephthys.database.tables import User
 from nephthys.slack_manifest import BOT_SCOPES
 from nephthys.slack_manifest import current_manifest
+from nephthys.slack_manifest import deep_merge
 from nephthys.slack_manifest import manifest_hash
+from nephthys.slack_manifest import ManifestError
+from nephthys.slack_manifest import update_existing_manifest
 from nephthys.tasks import update_helpers as helper_sync
 from nephthys.utils.env import env
 from nephthys.utils.permissions import can_edit_tags
@@ -1262,6 +1265,38 @@ async def manifest_push(req: Request, user: User) -> Response:
         return fail(str(e))
     logging.info(f"Slack manifest marked current by user_id={user.id}")
     return ok()
+
+
+@page("admin")
+async def manifest_merge(req: Request, user: User) -> Response:
+    """Update a pasted manifest of an existing Slack app with what the bot needs,
+    keeping everything else in it, and optionally remember the extras."""
+    body = await json_body(req)
+    text = body.get("manifest")
+    try:
+        result = update_existing_manifest(text if isinstance(text, str) else "")
+    except ManifestError as e:
+        return fail(str(e))
+    extras = result.pop("extras")
+    del result["manifest"]
+    saved = False
+    if body.get("save") and extras:
+        old = settings.get("slack.extra_manifest")
+        new = deep_merge(old if isinstance(old, dict) else {}, extras)
+        if new != old:
+            try:
+                await settings.set_many(
+                    {"slack.extra_manifest": new}, user_id=user.id, source="ui"
+                )
+            except SettingsInvalid as e:
+                return fail("; ".join(e.errors.values()))
+            saved = True
+    return ok(
+        **result,
+        saved=saved,
+        has_extras=bool(extras),
+        current=json.dumps(current_manifest(), indent=2),
+    )
 
 
 @page("admin")

@@ -1,4 +1,5 @@
 {% extends "web/plain.jinja" %}
+{% from "web/_manifest_merge.jinja" import manifest_merge %}
 {% block title %}Repair{% endblock %}
 {% block body_class %}plain wide-card{% endblock %}
 {% block card %}
@@ -36,6 +37,7 @@
     <button type="button" class="button small copy" data-copy="#manifest">Copy</button>
     <pre id="manifest">{{ manifest }}</pre>
   </div>
+  {{ manifest_merge("/setup/manifest/merge") }}
   {% if base_url != here %}
   <form method="post" class="row">
     <input type="hidden" name="_csrf" value="{{ csrf }}">

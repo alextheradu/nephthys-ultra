@@ -332,6 +332,18 @@ th { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.1em; color:
 .code-block { position: relative; margin-bottom: var(--hc-space-3); }
 .code-block pre { background: var(--hc-background); border: var(--card-border); padding: var(--hc-space-4) var(--hc-space-5); border-radius: var(--hc-radius-lg); max-height: 16rem; overflow: auto; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .code-block .copy { position: absolute; top: 8px; right: 8px; }
+.manifest-merge { margin-bottom: var(--hc-space-3); }
+.manifest-merge > * + * { margin-top: var(--hc-space-3); }
+.manifest-merge textarea { width: 100%; }
+.manifest-merge .code-block pre { max-height: 28rem; }
+/* The +/~ markers are generated content, so copying the block gives clean JSON */
+pre.diff .line::before { content: "  "; }
+pre.diff .line.added::before { content: "+ "; }
+pre.diff .line.replaced::before { content: "~ "; }
+pre.diff .line.added, .diff-key.added { background: var(--good-soft); }
+pre.diff .line.replaced, .diff-key.replaced { background: var(--warn-soft); }
+pre.diff .line.added, pre.diff .line.replaced { font-weight: var(--hc-weight-bold); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.diff-key { font-family: var(--hc-font-mono); padding: 1px 6px; border-radius: 4px; color: var(--hc-foreground); margin-right: var(--hc-space-2); }
 
 /* ------------------------------------------------------------ check groups */
 .checks { border: var(--card-border); border-radius: var(--hc-radius-card); padding: var(--hc-space-2) var(--hc-space-5) var(--hc-space-3); margin: 0; background: var(--hc-surface); }

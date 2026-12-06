@@ -1,4 +1,5 @@
 {% extends "web/plain.jinja" %}
+{% from "web/_manifest_merge.jinja" import manifest_merge %}
 {% block title %}Slack app{% endblock %}
 {% block body_class %}plain wide-card{% endblock %}
 {% block card %}
@@ -44,6 +45,7 @@
       <button type="button" class="button small copy" data-copy="#manifest">Copy</button>
       <pre id="manifest">{{ manifest }}</pre>
     </div>
+    {{ manifest_merge("/setup/manifest/merge") }}
     <label>Bot token <input type="password" name="slack.bot_token" autocomplete="off" placeholder="xoxb-…"></label>
     <label>User token <span class="hint">optional but recommended</span><input type="password" name="slack.user_token" autocomplete="off" placeholder="xoxp-…"></label>
     <label>Signing secret <input type="password" name="slack.signing_secret" autocomplete="off"></label>

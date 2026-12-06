@@ -1,0 +1,21 @@
+{# Paste an existing Slack app's manifest and get it back with what the bot needs added. #}
+{% macro manifest_merge(url, can_save=False) %}
+<details class="manifest-merge" data-merge-url="{{ url }}">
+  <summary>Already have a Slack app? Update its manifest instead</summary>
+  <p>In the Slack app's settings open <em>App Manifest</em>, copy all of it (JSON or YAML) and paste it here. You get it back with what the bot needs added. Nothing of yours is removed.</p>
+  <textarea class="mono" rows="8" spellcheck="false" autocomplete="off" aria-label="Your Slack app's current manifest" placeholder='{ "display_information": { "name": "My app" }, … }'></textarea>
+  {% if can_save %}
+  <label class="check"><input type="checkbox" data-merge-save checked> Remember my own scopes, commands and events in <em>Extra manifest</em>, so later updates keep them</label>
+  {% endif %}
+  <div class="row"><button type="button" class="button" data-merge-run>Update my manifest</button></div>
+  <div class="merge-result" hidden aria-live="polite">
+    <p class="merge-status"></p>
+    <ul class="plain-list merge-summary"></ul>
+    <div class="code-block">
+      <button type="button" class="button small copy" data-copy="#merged-manifest">Copy</button>
+      <pre id="merged-manifest" class="diff" tabindex="0"></pre>
+    </div>
+    <p class="hint"><span class="diff-key added">+ added</span> <span class="diff-key replaced">~ changed</span> Hover a changed line for the old value. Copy gives plain JSON: paste it over the manifest in Slack and save.</p>
+  </div>
+</details>
+{% endmacro %}

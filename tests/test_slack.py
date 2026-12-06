@@ -11,7 +11,12 @@ from nephthys.actions import message_shortcuts as shortcuts
 from nephthys.config.store import settings
 from nephthys.slack_manifest import build_manifest
 from nephthys.slack_manifest import deep_merge
+from nephthys.slack_manifest import diff_lines
+from nephthys.slack_manifest import extras_of
 from nephthys.slack_manifest import manifest_hash
+from nephthys.slack_manifest import ManifestError
+from nephthys.slack_manifest import merge_into_existing
+from nephthys.slack_manifest import parse_pasted_manifest
 from nephthys.utils.env import env
 from nephthys.web import slack_endpoint
 from nephthys.web.slack_endpoint import classify
@@ -442,3 +447,151 @@ def test_extra_manifest_is_merged_not_replaced():
         "a": [1, 2],
         "b": {"c": 1},
     }
+
+
+EXISTING_APP = {
+    "display_information": {
+        "name": "Old Name",
+        "description": "My own description",
+        "long_description": "Kept as it is",
+    },
+    "features": {
+        "bot_user": {"display_name": "Old Name", "always_online": True},
+        "slash_commands": [{"command": "/mine", "url": "https://mine.example/cmd"}],
+        "shortcuts": [
+            {
+                "name": "My shortcut",
+                "type": "global",
+                "callback_id": "mine",
+                "description": "Does my thing",
+            },
+            {
+                "name": "Renamed edit",
+                "type": "message",
+                "callback_id": shortcuts.EDIT_SHORTCUT,
+                "description": "Mine",
+            },
+        ],
+    },
+    "oauth_config": {
+        "redirect_urls": ["https://mine.example/oauth"],
+        "scopes": {"bot": ["pins:read", "chat:write"]},
+    },
+    "settings": {
+        "event_subscriptions": {
+            "request_url": "https://mine.example/events",
+            "bot_events": ["reaction_added", "message.channels"],
+        },
+        "org_deploy_enabled": True,
+        "socket_mode_enabled": True,
+    },
+}
+
+
+def test_existing_manifest_gains_what_the_bot_needs_and_loses_nothing():
+    required = build_manifest("https://bot.example.com", "Bot")
+    merged = merge_into_existing(EXISTING_APP, required)
+
+    # Everything of theirs is still there
+    assert merged["display_information"]["long_description"] == "Kept as it is"
+    assert merged["display_information"]["description"] == "My own description"
+    assert merged["features"]["bot_user"]["always_online"] is True
+    assert merged["settings"]["org_deploy_enabled"] is True
+    assert (
+        merged["features"]["slash_commands"]
+        == EXISTING_APP["features"]["slash_commands"]
+    )
+    scopes = merged["oauth_config"]["scopes"]
+    assert scopes["bot"][:2] == ["pins:read", "chat:write"]
+    assert "https://mine.example/oauth" in merged["oauth_config"]["redirect_urls"]
+    events = merged["settings"]["event_subscriptions"]
+    assert "reaction_added" in events["bot_events"]
+
+    # And everything the bot needs was added, once
+    assert set(required["oauth_config"]["scopes"]["bot"]) <= set(scopes["bot"])
+    assert scopes["bot"].count("chat:write") == 1
+    assert scopes["user"] == required["oauth_config"]["scopes"]["user"]
+    assert events["request_url"] == "https://bot.example.com/slack/events"
+    assert events["bot_events"].count("message.channels") == 1
+    assert merged["settings"]["socket_mode_enabled"] is False
+    assert merged["settings"]["interactivity"]["is_enabled"] is True
+    callbacks = [s["callback_id"] for s in merged["features"]["shortcuts"]]
+    assert sorted(callbacks) == sorted(
+        ["mine", shortcuts.EDIT_SHORTCUT, shortcuts.DELETE_SHORTCUT]
+    )
+    assert merged["features"]["shortcuts"][1]["name"] == "Renamed edit"
+    # The input is not touched
+    assert EXISTING_APP["settings"]["socket_mode_enabled"] is True
+
+    # Merging again changes nothing
+    assert merge_into_existing(merged, required) == merged
+    assert diff_lines(merged, merged)[1] == []
+
+
+def test_diff_lines_mark_exactly_what_changed():
+    required = build_manifest("https://bot.example.com", "Bot")
+    merged = merge_into_existing(EXISTING_APP, required)
+    lines, summary = diff_lines(EXISTING_APP, merged)
+    assert "\n".join(line["text"] for line in lines) == json.dumps(merged, indent=2)
+
+    def mark_of(fragment: str) -> dict:
+        found = [line for line in lines if fragment in line["text"]]
+        assert len(found) == 1, fragment
+        return found[0]
+
+    assert mark_of('"pins:read"')["mark"] == ""
+    assert mark_of('"/mine"')["mark"] == ""
+    assert mark_of('"long_description"')["mark"] == ""
+    assert mark_of('"files:write"')["mark"] == "added"
+    assert mark_of('"interactivity"')["mark"] == "added"
+    assert mark_of('"message_menu_options_url"')["mark"] == "added"
+    replaced = mark_of('"socket_mode_enabled"')
+    assert replaced["mark"] == "replaced" and replaced["old"] == "true"
+    urls = [line for line in lines if '"request_url"' in line["text"]]
+    assert [u["mark"] for u in urls] == ["replaced", "added"]
+    assert urls[0]["old"] == '"https://mine.example/events"'
+    assert mark_of('"Renamed edit"')["mark"] == ""
+    assert mark_of('"Delete bot message"')["mark"] == "added"
+
+    assert "Added settings.interactivity" in summary
+    assert any(
+        s.startswith("Added to oauth_config.scopes.bot: ") and "files:write" in s
+        for s in summary
+    )
+    assert "Changed settings.socket_mode_enabled from true to false" in summary
+    assert not any("message_menu_options_url" in s for s in summary)
+    assert not any("slash_commands" in s for s in summary)
+
+
+def test_extras_of_a_merged_manifest_rebuild_it():
+    plain = build_manifest("https://bot.example.com", "Bot")
+    merged = merge_into_existing(EXISTING_APP, plain)
+    extras = extras_of(merged, plain)
+    assert extras["features"]["slash_commands"][0]["command"] == "/mine"
+    assert extras["oauth_config"]["scopes"] == {"bot": ["pins:read"]}
+    assert extras["settings"]["org_deploy_enabled"] is True
+    assert "socket_mode_enabled" not in extras["settings"]
+    assert "name" not in extras["display_information"]
+    rebuilt = build_manifest("https://bot.example.com", "Bot", extras)
+    # Same content; only the order within lists may differ
+    assert merge_into_existing(rebuilt, merged) == rebuilt
+    assert merge_into_existing(merged, rebuilt) == merged
+    assert extras_of(plain, plain) == {}
+
+
+def test_pasted_manifest_is_read_as_json_or_yaml():
+    as_json = parse_pasted_manifest('  {"display_information": {"name": "A"}} ')
+    as_yaml = parse_pasted_manifest("display_information:\n  name: A\n")
+    assert as_json == as_yaml == {"display_information": {"name": "A"}}
+    for bad in (
+        "",
+        "   ",
+        "[1, 2]",
+        "just words",
+        "{not: [valid",
+        "a: !!python/object:os.x {}",
+    ):
+        with pytest.raises(ManifestError):
+            parse_pasted_manifest(bad)
+    with pytest.raises(ManifestError):
+        parse_pasted_manifest("x" * 300_000)

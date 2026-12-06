@@ -15,6 +15,7 @@ from typing import Callable
 from slack_sdk.errors import SlackApiError
 from slack_sdk.web.async_client import AsyncWebClient
 from starlette.requests import Request
+from starlette.responses import JSONResponse
 from starlette.responses import RedirectResponse
 from starlette.responses import Response
 
@@ -27,6 +28,8 @@ from nephthys.config.store import SettingsInvalid
 from nephthys.database.tables import User
 from nephthys.slack_manifest import current_manifest
 from nephthys.slack_manifest import manifest_hash
+from nephthys.slack_manifest import ManifestError
+from nephthys.slack_manifest import update_existing_manifest
 from nephthys.utils.env import env
 from nephthys.web import slack_provision
 from nephthys.web.auth import public_url
@@ -556,6 +559,28 @@ async def finish_step(req: Request) -> Response:
         ),
         installer=req.session.get("installer", ""),
         status_code=400 if error else 200,
+    )
+
+
+@setup_page
+async def manifest_merge(req: Request) -> Response:
+    """Update a pasted manifest of an existing Slack app with what the bot needs.
+    Only shows the result: nothing is saved from the wizard or repair page."""
+    try:
+        body = json.loads(await req.body())
+        text = body.get("manifest") if isinstance(body, dict) else None
+        result = update_existing_manifest(text if isinstance(text, str) else "")
+    except ManifestError as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+    except ValueError:
+        return JSONResponse({"ok": False, "error": "Bad request."}, status_code=400)
+    return JSONResponse(
+        {
+            "ok": True,
+            "text": result["text"],
+            "lines": result["lines"],
+            "summary": result["summary"],
+        }
     )
 
 

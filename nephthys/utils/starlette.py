@@ -138,6 +138,11 @@ app = Starlette(
         Route(path="/setup/channels", endpoint=setup.channels_step, methods=GET_POST),
         Route(path="/setup/finish", endpoint=setup.finish_step, methods=GET_POST),
         Route(path="/setup/repair", endpoint=setup.repair, methods=GET_POST),
+        Route(
+            path="/setup/manifest/merge",
+            endpoint=setup.manifest_merge,
+            methods=["POST"],
+        ),
         # Settings UI
         Route(path="/admin", endpoint=admin.overview, methods=["GET"]),
         Route(path="/admin/s/{page}", endpoint=admin.settings_page, methods=["GET"]),
@@ -185,6 +190,11 @@ app = Starlette(
         ),
         Route(
             path="/admin/slack/manifest", endpoint=admin.manifest_push, methods=["POST"]
+        ),
+        Route(
+            path="/admin/slack/manifest/merge",
+            endpoint=admin.manifest_merge,
+            methods=["POST"],
         ),
         # Lobby: API keys for any signed-in member of the workspace
         Route(path="/lobby", endpoint=lobby_page(lobby), methods=["GET"]),

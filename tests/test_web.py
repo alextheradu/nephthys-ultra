@@ -145,6 +145,43 @@ def test_wizard_slack_step_shows_manifest_for_this_address(client):
     assert "https://testserver/oauth/callback" in page.text
 
 
+def test_wizard_updates_a_pasted_manifest_without_saving(client):
+    token = unlock(client)
+    headers = {"X-CSRF-Token": token, "Accept": "application/json"}
+    pasted = {
+        "display_information": {"name": "Mine"},
+        "features": {"slash_commands": [{"command": "/mine", "url": "https://x.y"}]},
+        "oauth_config": {"scopes": {"bot": ["pins:read"]}},
+    }
+    done = client.post(
+        "/setup/manifest/merge", json={"manifest": json.dumps(pasted)}, headers=headers
+    )
+    assert done.status_code == 200, done.text
+    merged = json.loads(done.json()["text"])
+    assert merged["features"]["slash_commands"] == pasted["features"]["slash_commands"]
+    assert {"pins:read", "chat:write"} <= set(merged["oauth_config"]["scopes"]["bot"])
+    assert (
+        merged["settings"]["event_subscriptions"]["request_url"]
+        == "https://testserver/slack/events"
+    )
+    marks = {line["text"].strip(): line["mark"] for line in done.json()["lines"]}
+    assert marks['"pins:read",'] == "" and marks['"chat:write",'] == "added"
+    assert done.json()["summary"]
+    assert settings.get("slack.extra_manifest") == {}
+
+    bad = client.post(
+        "/setup/manifest/merge", json={"manifest": "nope"}, headers=headers
+    )
+    assert bad.status_code == 400 and "manifest" in bad.json()["error"]
+    no_csrf = client.post("/setup/manifest/merge", json={"manifest": "{}"})
+    assert no_csrf.status_code == 403
+    client.cookies.clear()
+    locked = client.post(
+        "/setup/manifest/merge", json={"manifest": "{}"}, headers=headers
+    )
+    assert locked.status_code == 303
+
+
 def test_wizard_rejects_a_bad_bot_token(client, slack):
     token = unlock(client)
     bad = client.post(
@@ -590,6 +627,55 @@ def test_a_bad_bot_token_does_not_take_the_ui_down(client, slack):
     api(client, "/admin/save", {"values": {"slack.bot_token": "xoxb-good"}})
     assert api(client, "/admin/status/reconnect", {}).json()["ok"] is True
     assert runtime.state["slack"] == "connected"
+
+
+def test_admin_updates_a_pasted_manifest_and_can_remember_the_extras(client, slack):
+    admin(client, slack)
+    assert "Already have a Slack app?" in client.get("/admin/s/slack").text
+    pasted = {
+        "display_information": {"name": "Mine", "description": "My words"},
+        "features": {"slash_commands": [{"command": "/mine", "url": "https://x.y"}]},
+        "oauth_config": {"scopes": {"bot": ["pins:read", "chat:write"]}},
+    }
+    text = json.dumps(pasted)
+    preview = api(client, "/admin/slack/manifest/merge", {"manifest": text})
+    assert preview.status_code == 200, preview.text
+    data = preview.json()
+    assert data["saved"] is False and data["has_extras"] is True
+    assert "extras" not in data
+    assert settings.get("slack.extra_manifest") == {}
+    merged = json.loads(data["text"])
+    assert merged["features"]["slash_commands"] == pasted["features"]["slash_commands"]
+    assert merged["display_information"]["description"] == "My words"
+    assert "\n".join(line["text"] for line in data["lines"]) == data["text"]
+
+    saved = api(
+        client, "/admin/slack/manifest/merge", {"manifest": text, "save": True}
+    ).json()
+    assert saved["saved"] is True
+    extra = settings.get("slack.extra_manifest")
+    assert extra["oauth_config"]["scopes"]["bot"] == ["pins:read"]
+    assert extra["features"]["slash_commands"][0]["command"] == "/mine"
+    assert extra["display_information"] == {"description": "My words"}
+    current = json.loads(saved["current"])
+    assert "pins:read" in current["oauth_config"]["scopes"]["bot"]
+    assert current["features"]["slash_commands"][0]["command"] == "/mine"
+    # Pasting the result back finds nothing left to do
+    again = api(
+        client,
+        "/admin/slack/manifest/merge",
+        {"manifest": saved["text"], "save": True},
+    ).json()
+    assert again["summary"] == [] and again["saved"] is False
+
+    bad = api(client, "/admin/slack/manifest/merge", {"manifest": "[1]"})
+    assert bad.status_code == 400
+    api(client, "/admin/reset", {"keys": ["slack.extra_manifest"]})
+    assert settings.get("slack.extra_manifest") == {}
+
+    sign_in(client, slack, "U0HELPER")
+    refused = api(client, "/admin/slack/manifest/merge", {"manifest": text})
+    assert refused.status_code == 403
 
 
 def test_reset_puts_back_the_default(client, slack):

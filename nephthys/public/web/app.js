@@ -584,6 +584,44 @@ document.addEventListener("click", async (e) => {
     });
   }
 
+  const merger = e.target.closest("[data-merge-run]");
+  if (merger) {
+    const root = merger.closest(".manifest-merge");
+    const save = $("[data-merge-save]", root);
+    await withBusy(merger, async () => {
+      const result = await post(root.dataset.mergeUrl, {
+        manifest: $("textarea", root).value,
+        save: Boolean(save && save.checked),
+      });
+      if (!result.ok) return toast(result.error || "That did not work.", true);
+      // One span per line, so the text of the block stays plain JSON for Copy
+      const pre = $("pre", root);
+      pre.replaceChildren();
+      result.lines.forEach((line, i) => {
+        const span = document.createElement("span");
+        span.className = "line" + (line.mark ? " " + line.mark : "");
+        span.textContent = line.text;
+        if (line.old !== undefined) span.title = `Was: ${line.old}`;
+        pre.append(span, i < result.lines.length - 1 ? "\n" : "");
+      });
+      const list = $(".merge-summary", root);
+      list.replaceChildren();
+      for (const change of result.summary) {
+        const item = document.createElement("li");
+        item.textContent = change;
+        list.append(item);
+      }
+      const count = result.summary.length;
+      let status = count
+        ? `${count} change${count === 1 ? "" : "s"}. Everything else is as you pasted it.`
+        : "Nothing to change: your manifest already has everything the bot needs.";
+      if (result.saved) status += " Your own additions were saved to Extra manifest.";
+      $(".merge-status", root).textContent = status;
+      $(".merge-result", root).hidden = false;
+      if (result.saved && result.current && $("#manifest")) $("#manifest").textContent = result.current;
+    });
+  }
+
   const copy = e.target.closest("[data-copy]");
   if (copy) {
     const source = $(copy.dataset.copy);
