@@ -115,7 +115,7 @@ async def test_internal_addresses_are_never_fetched(url):
 
 
 class FakeResponse:
-    def __init__(self, status=200, body=b"", headers=None):
+    def __init__(self, status=200, body=b"", headers=None, chunk=None):
         self.status, self._body, self.headers, self.charset = (
             status,
             body,
@@ -124,8 +124,16 @@ class FakeResponse:
         )
 
         class Content:
+            """Like aiohttp's StreamReader: read(n) gives what has arrived so
+            far (one network chunk), not everything up to n."""
+
+            position = 0
+
             async def read(_self, n):
-                return body[:n]
+                size = min(n, chunk or len(body))
+                data = body[_self.position : _self.position + size]
+                _self.position += len(data)
+                return data
 
         self.content = Content()
 
@@ -189,6 +197,15 @@ async def test_refresh_reads_the_page_and_follows_checked_redirects(web):
     assert len(faq.faq_entries) == 6
     assert faq.last_refresh == {"page": "6 questions"}
     assert {e.url for e in faq.faq_entries} >= {"https://example.com/help/faq#shipping"}
+
+
+async def test_a_page_that_arrives_in_pieces_is_read_to_the_end(web):
+    web(
+        {"https://example.com/faq": FakeResponse(200, PAGE.encode(), chunk=64)},
+        **{"faq.source_url": "https://example.com/faq"},
+    )
+    await faq.refresh_faq_entries()
+    assert faq.last_refresh == {"page": "6 questions"}
 
 
 async def test_a_redirect_to_an_internal_address_is_refused(web):

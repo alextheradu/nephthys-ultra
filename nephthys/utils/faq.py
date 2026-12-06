@@ -417,9 +417,14 @@ async def fetch_faq_page(url: str) -> list[FaqEntry]:
                 url = urljoin(url, res.headers["location"])
                 continue
             res.raise_for_status()
-            body = await res.content.read(MAX_PAGE_BYTES + 1)
-            if len(body) > MAX_PAGE_BYTES:
-                raise ValueError("The FAQ page is too large (over 2 MB)")
+            # read(n) returns as soon as any data has arrived, so one call
+            # gives only the first network chunk of the page: keep reading
+            # until the end.
+            body = bytearray()
+            while chunk := await res.content.read(MAX_PAGE_BYTES + 1 - len(body)):
+                body += chunk
+                if len(body) > MAX_PAGE_BYTES:
+                    raise ValueError("The FAQ page is too large (over 2 MB)")
             html = body.decode(res.charset or "utf-8", errors="replace")
             return parse_faq_page(html, url)
     raise ValueError("The FAQ page redirects too many times")
