@@ -26,6 +26,9 @@ class FaqEntry(BaseModel):
     section_id: str
     question: str
     answer: str
+    # Direct link to the question, for entries read from a web page. Canvas
+    # entries are linked through the FAQ link setting and their section ID.
+    url: str | None = None
 
 
 class EventChannel(NamedTuple):
@@ -186,45 +189,303 @@ def parse_faq_canvas(html: str) -> list[FaqEntry]:
     return list(deduped.values())
 
 
-async def refresh_faq_entries() -> None:
-    """Re-fetch the FAQ canvas, keeping the previous copy on failure."""
-    global faq_entries, _last_refresh_failed
-    canvas_id = env.transcript.faq_canvas_id
-    if not canvas_id:
-        return
-    try:
-        info = await AsyncWebClient(token=env.slack_user_token).files_info(
-            file=canvas_id
+_SKIPPED_TAGS = {
+    "script",
+    "style",
+    "nav",
+    "header",
+    "footer",
+    "noscript",
+    "svg",
+    "form",
+    "aside",
+}
+_WEB_HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
+_LINE_TAGS = {"p", "li", "td", "th", "dd", "div", "br", "tr", "pre", "blockquote"}
+MAX_PAGE_BYTES = 2 * 1024 * 1024
+MAX_WEB_ENTRIES = 200
+MAX_ANSWER_CHARS = 1500
+
+
+class _WebFaqParser(HTMLParser):
+    """Pulls questions and answers out of an ordinary web page.
+
+    Understood, in any mix:
+    - a heading, with the text under it up to the next heading as the answer;
+    - <details><summary>Question</summary>Answer</details>;
+    - <dt>Question</dt><dd>Answer</dd>;
+    - FAQ data for search engines (JSON-LD of type FAQPage).
+
+    A question links to its own anchor when the page gives it an id."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.entries: list[
+            tuple[str | None, str, str]
+        ] = []  # (anchor, question, answer)
+        self.json_ld: list[str] = []
+        self._skip = 0
+        self._in_json_ld = False
+        self._question: list[str] | None = None  # collecting question text
+        self._question_tag = ""
+        self._anchor: str | None = None
+        self._current: tuple[str | None, str] | None = None
+        self._answer: list[str] = []
+        self._line: list[str] = []
+        self._details_id: str | None = None
+
+    # -- helpers
+    def _end_line(self):
+        text = _clean("".join(self._line))
+        if text:
+            self._answer.append(text)
+        self._line = []
+
+    def _finish(self):
+        self._end_line()
+        if self._current:
+            anchor, question = self._current
+            answer = "\n".join(self._answer)[:MAX_ANSWER_CHARS]
+            if question and answer:
+                self.entries.append((anchor, question, answer))
+        self._current = None
+        self._answer = []
+
+    # -- parser events
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if tag == "script" and "ld+json" in (attributes.get("type") or ""):
+            self._in_json_ld = True
+            self.json_ld.append("")
+            return
+        if tag in _SKIPPED_TAGS:
+            self._skip += 1
+            return
+        if self._skip:
+            return
+        if tag in _WEB_HEADINGS or tag in ("summary", "dt"):
+            self._finish()
+            self._question = []
+            self._question_tag = tag
+            self._anchor = attributes.get("id")
+        elif self._question is not None and tag == "a" and not self._anchor:
+            # <h2><a id="shipping"></a>Shipping</h2>
+            self._anchor = attributes.get("id") or attributes.get("name")
+        elif tag == "details":
+            self._finish()
+            self._details_id = attributes.get("id")
+        elif tag in _LINE_TAGS:
+            self._end_line()
+
+    def handle_endtag(self, tag):
+        if tag == "script" and self._in_json_ld:
+            self._in_json_ld = False
+            return
+        if tag in _SKIPPED_TAGS:
+            self._skip = max(0, self._skip - 1)
+            return
+        if self._skip:
+            return
+        if self._question is not None and tag == self._question_tag:
+            question = _clean("".join(self._question))[:300]
+            anchor = self._anchor or (self._details_id if tag == "summary" else None)
+            # The page's main title is not a question, just where the page starts
+            self._current = (anchor, question) if question and tag != "h1" else None
+            self._question = None
+            self._answer, self._line = [], []
+        elif tag == "details":
+            self._finish()
+            self._details_id = None
+        elif tag in _LINE_TAGS:
+            self._end_line()
+
+    def handle_data(self, data):
+        if self._in_json_ld:
+            self.json_ld[-1] += data
+        elif self._skip:
+            return
+        elif self._question is not None:
+            self._question.append(data)
+        elif self._current:
+            self._line.append(data)
+
+
+def _json_ld_entries(blocks: list[str]) -> list[tuple[str | None, str, str]]:
+    """Questions from schema.org FAQPage data, as (anchor, question, answer)."""
+    import json
+
+    found: list[tuple[str | None, str, str]] = []
+
+    def strip_tags(text: str) -> str:
+        text = _clean(re.sub(r"<[^>]+>", " ", text))
+        return re.sub(r"\s+([.,!?;:])", r"\1", text)
+
+    def walk(node):
+        if isinstance(node, list):
+            for item in node:
+                walk(item)
+        elif isinstance(node, dict):
+            kind = node.get("@type")
+            kinds = kind if isinstance(kind, list) else [kind]
+            if "Question" in kinds:
+                answer = node.get("acceptedAnswer") or {}
+                if isinstance(answer, list):
+                    answer = answer[0] if answer else {}
+                question = strip_tags(str(node.get("name") or ""))[:300]
+                text = (
+                    strip_tags(str(answer.get("text") or ""))
+                    if isinstance(answer, dict)
+                    else ""
+                )
+                if question and text:
+                    found.append((None, question, text[:MAX_ANSWER_CHARS]))
+            for value in node.values():
+                if isinstance(value, (dict, list)):
+                    walk(value)
+
+    for block in blocks:
+        try:
+            walk(json.loads(block))
+        except ValueError:
+            continue
+    return found
+
+
+def parse_faq_page(html: str, page_url: str) -> list[FaqEntry]:
+    """Parse FAQ entries from a web page. `page_url` is where it was fetched
+    from, and what entries without their own anchor link to."""
+    parser = _WebFaqParser()
+    parser.feed(html)
+    parser.close()
+    parser._finish()
+    base = page_url.split("#")[0]
+
+    found = parser.entries
+    known = {question.lower() for _anchor, question, _answer in found}
+    # FAQ data for search engines fills in whatever the visible page did not give
+    found += [e for e in _json_ld_entries(parser.json_ld) if e[1].lower() not in known]
+
+    entries: dict[str, FaqEntry] = {}
+    for anchor, question, answer in found[:MAX_WEB_ENTRIES]:
+        entries[question.lower()] = FaqEntry(
+            section_id=anchor or "",
+            question=question,
+            answer=answer,
+            url=f"{base}#{anchor}" if anchor else base,
         )
-        file: dict = info["file"]  # type: ignore (assuming file exists)
-        url = file.get("url_private_download") or file["url_private"]
+    return list(entries.values())
+
+
+class UnsafeUrl(Exception):
+    """The address points somewhere the bot should not fetch from."""
+
+
+async def _check_public(url: str) -> None:
+    """Refuse addresses on this machine or a private network. The FAQ page is
+    fetched by the server, so it must not be usable to reach internal services."""
+    import asyncio
+    import ipaddress
+    from urllib.parse import urlparse
+
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise UnsafeUrl("The FAQ page must be an http(s) address")
+    try:
+        infos = await asyncio.get_running_loop().getaddrinfo(parsed.hostname, None)
+    except OSError:
+        raise UnsafeUrl(f"Could not find {parsed.hostname}")
+    for info in infos:
+        address = ipaddress.ip_address(info[4][0])
+        if not address.is_global:
+            raise UnsafeUrl("The FAQ page must be on the public internet")
+
+
+async def fetch_faq_page(url: str) -> list[FaqEntry]:
+    """Download a web page and read FAQ entries from it."""
+    from aiohttp import ClientTimeout
+    from urllib.parse import urljoin
+
+    for _ in range(4):  # follow a few redirects, checking each hop
+        await _check_public(url)
         async with env.session.get(
-            url, headers={"Authorization": f"Bearer {env.slack_user_token}"}
+            url,
+            timeout=ClientTimeout(total=15),
+            allow_redirects=False,
+            headers={"User-Agent": "Nephthys FAQ reader", "Accept": "text/html"},
         ) as res:
+            if res.status in (301, 302, 303, 307, 308) and res.headers.get("location"):
+                url = urljoin(url, res.headers["location"])
+                continue
             res.raise_for_status()
-            html = await res.text()
-        entries = parse_faq_canvas(html)
-    except Exception as e:
-        entries = []
-        logging.error(f"Failed to fetch FAQ canvas canvas_id={canvas_id} error={e}")
-    if not entries:
-        if not _last_refresh_failed:
-            logging.error(
-                f"Couldn't read any questions from FAQ canvas {canvas_id}, keeping the old copy. Check the logs!"
-            )
-        _last_refresh_failed = True
+            body = await res.content.read(MAX_PAGE_BYTES + 1)
+            if len(body) > MAX_PAGE_BYTES:
+                raise ValueError("The FAQ page is too large (over 2 MB)")
+            html = body.decode(res.charset or "utf-8", errors="replace")
+            return parse_faq_page(html, url)
+    raise ValueError("The FAQ page redirects too many times")
+
+
+async def fetch_faq_canvas(canvas_id: str) -> list[FaqEntry]:
+    info = await AsyncWebClient(token=env.slack_user_token).files_info(file=canvas_id)
+    file: dict = info["file"]  # type: ignore (assuming file exists)
+    url = file.get("url_private_download") or file["url_private"]
+    async with env.session.get(
+        url, headers={"Authorization": f"Bearer {env.slack_user_token}"}
+    ) as res:
+        res.raise_for_status()
+        html = await res.text()
+    return parse_faq_canvas(html)
+
+
+# What the last refresh found per source, for the "check" button in the web UI
+last_refresh: dict[str, str] = {}
+
+
+async def refresh_faq_entries() -> None:
+    """Re-read the FAQ from its canvas and/or web page. A source that fails
+    keeps the entries it gave last time."""
+    global faq_entries, _last_refresh_failed, _events_entry_missing
+    canvas_id = env.transcript.faq_canvas_id
+    page_url = env.transcript.faq_source_url
+    last_refresh.clear()
+    if not canvas_id and not page_url:
+        faq_entries = []
         return
-    _last_refresh_failed = False
-    faq_entries = entries
-    global _events_entry_missing
+
+    merged: dict[str, FaqEntry] = {}
+    failed = False
+    for name, source, fetch in (
+        ("canvas", canvas_id, fetch_faq_canvas),
+        ("page", page_url, fetch_faq_page),
+    ):
+        if not source:
+            continue
+        is_page = name == "page"
+        try:
+            entries = await fetch(source)
+            if not entries:
+                raise ValueError("no questions were found in it")
+            last_refresh[name] = f"{len(entries)} questions"
+        except Exception as e:
+            failed = True
+            last_refresh[name] = f"failed: {e}"
+            if not _last_refresh_failed:
+                logging.error(f"Could not read the FAQ {name} ({source}): {e}")
+            # keep what this source gave last time
+            entries = [x for x in faq_entries if bool(x.url) == is_page]
+        for entry in entries:
+            merged[entry.question.lower()] = entry
+    _last_refresh_failed = failed
+    faq_entries = list(merged.values())
+
     missing = bool(env.transcript.faq_events_question) and events_entry() is None
     if missing and not _events_entry_missing:
         logging.warning(
             f"No FAQ entry matches faq_events_question={env.transcript.faq_events_question!r} "
-            f"and none looks like an event list, headings={[e.question for e in entries]}"
+            f"and none looks like an event list, headings={[e.question for e in faq_entries]}"
         )
     _events_entry_missing = missing
-    logging.info(f"Loaded {len(entries)} FAQ entries from canvas {canvas_id}")
+    logging.info(f"Loaded {len(faq_entries)} FAQ entries ({last_refresh})")
 
 
 def faq_link_label(entry: FaqEntry) -> str:
@@ -235,7 +496,9 @@ def faq_link_label(entry: FaqEntry) -> str:
 
 
 def faq_section_url(entry: FaqEntry) -> str:
-    """Deep link to a single question in the FAQ canvas."""
+    """Deep link to a single question, on its web page or in the FAQ canvas."""
+    if entry.url:
+        return entry.url
     return f"{env.transcript.faq_link}?focus_section_id={entry.section_id}"
 
 

@@ -45,6 +45,10 @@ class Transcript:
             if not settings.get("feature.faq_matching"):
                 return None
             return settings.get("faq.canvas_id") or None
+        if name == "faq_source_url":
+            if not settings.get("feature.faq_matching"):
+                return None
+            return settings.get("faq.source_url") or None
         if name == "faq_events_question":
             if not settings.get("feature.event_suggestion"):
                 return None

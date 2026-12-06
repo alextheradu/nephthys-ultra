@@ -397,20 +397,37 @@ s(
     depends_on="feature.daily_summary",
 )
 
-section("faq", "FAQ", "Linking people to answers that already exist.", page="features")
+section(
+    "faq",
+    "FAQ",
+    "Linking people to answers that already exist. The FAQ can be a Slack "
+    "canvas, a page on a website, or both.",
+    page="features",
+)
 s(
     "feature.faq_matching",
     "bool",
     True,
     "Link the matching FAQ entry on new tickets",
-    "Needs an FAQ canvas and an AI key.",
+    "Needs an FAQ canvas or web page below, and an AI key.",
 )
 s(
     "faq.canvas_id",
     "str",
     "",
     "FAQ canvas ID",
-    "The F... ID of the FAQ canvas. Each top-level bullet is a question.",
+    "The F... ID of a Slack canvas. Each top-level bullet is a question. Needs a user token.",
+    depends_on="feature.faq_matching",
+)
+s(
+    "faq.source_url",
+    "url",
+    "",
+    "FAQ web page",
+    "Address of a public FAQ page. Questions are read from its headings, its "
+    "expandable sections, or its FAQ data for search engines, and people are "
+    "linked straight to the matching question. The page must work without "
+    "JavaScript; use the check below to see what was found.",
     depends_on="feature.faq_matching",
 )
 s(

@@ -536,6 +536,24 @@ document.addEventListener("click", async (e) => {
     });
   }
 
+  const faqCheck = e.target.closest("[data-faq-check]");
+  if (faqCheck) {
+    await withBusy(faqCheck, async () => {
+      const result = await post("/admin/faq/check", {});
+      const list = $("#faq-sample");
+      list.replaceChildren();
+      list.hidden = true;
+      if (!result.ok) return toast(result.error || "Could not read the FAQ.", true);
+      toast(`Found ${result.count} question${result.count === 1 ? "" : "s"}.`);
+      for (const question of result.sample) {
+        const item = document.createElement("li");
+        item.textContent = question;
+        list.append(item);
+      }
+      list.hidden = result.sample.length === 0;
+    });
+  }
+
   const saver = e.target.closest("[data-save]");
   if (saver) {
     await withBusy(saver, async () => {

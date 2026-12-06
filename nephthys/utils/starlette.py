@@ -174,6 +174,7 @@ app = Starlette(
             path="/admin/status/reconnect", endpoint=admin.reconnect, methods=["POST"]
         ),
         Route(path="/admin/ai/test", endpoint=admin.ai_test, methods=["POST"]),
+        Route(path="/admin/faq/check", endpoint=admin.faq_check, methods=["POST"]),
         Route(
             path="/admin/passthrough/test",
             endpoint=admin.passthrough_test,

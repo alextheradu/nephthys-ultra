@@ -117,6 +117,15 @@ Slack formatting works: <code>*bold*</code>, <code>_italic_</code>, <code>&lt;ht
 
 {{ sections_form(sections) }}
 
+{% if page_id == "features" %}
+<section class="settings-section" id="faq-check">
+  <h2>Check the FAQ</h2>
+  <p>Reads the FAQ canvas and web page now and tells you how many questions it found. Save first.</p>
+  <button type="button" class="button" data-faq-check>Read the FAQ now</button>
+  <ul class="plain-list" id="faq-sample" hidden></ul>
+</section>
+{% endif %}
+
 {% if page_id == "ai" %}
 <section class="settings-section">
   <h2>Check the provider</h2>

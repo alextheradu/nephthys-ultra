@@ -2176,3 +2176,47 @@ def test_app_home_wording_is_editable_by_helpers_but_tabs_are_not(client, slack)
     assert "pick your tags" in json.dumps(
         open_home(client, slack, "U0HELPER", "team-tags")
     )
+
+
+def test_faq_check_button_reports_what_it_found(client, slack, monkeypatch):
+    sign_in(client, slack, "U0CREATOR")
+    from nephthys.utils import faq
+    from tests.test_faq import PAGE
+    from tests.test_faq import FakeResponse
+    from tests.test_faq import FakeSession
+    from nephthys.utils.env import env
+
+    assert (
+        "Set an FAQ canvas or web page"
+        in api(client, "/admin/faq/check", {}).json()["error"]
+    )
+    assert (
+        api(
+            client, "/admin/save", {"values": {"faq.source_url": "not a url"}}
+        ).status_code
+        == 400
+    )
+
+    async def public(url):
+        return None
+
+    monkeypatch.setattr(faq, "_check_public", public)
+    monkeypatch.setattr(
+        env,
+        "session",
+        FakeSession({"https://example.com/faq": FakeResponse(200, PAGE.encode())}),
+    )
+    api(
+        client, "/admin/save", {"values": {"faq.source_url": "https://example.com/faq"}}
+    )
+    found = api(client, "/admin/faq/check", {}).json()
+    assert found["ok"] is True and found["count"] == 6
+    assert "How long does shipping take?" in found["sample"]
+
+    getattr(env.session, "pages")["https://example.com/faq"] = FakeResponse(404)
+    broken = api(client, "/admin/faq/check", {})
+    assert (
+        broken.status_code == 400 and "Could not read the FAQ" in broken.json()["error"]
+    )
+    assert "Check the FAQ" in client.get("/admin/s/features").text
+    api(client, "/admin/reset", {"keys": ["faq.source_url"]})

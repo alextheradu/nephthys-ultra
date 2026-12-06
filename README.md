@@ -31,7 +31,7 @@ You can assign yourself to get notified for specific tags on the app home
 
 ### FAQ links
 
-Set the FAQ canvas ID in Features (the `F...` ID of the canvas) and Nephthys reads the canvas on startup and every 15 minutes. When a new ticket comes in, AI picks the FAQ question that answers it (if any) and replies in the thread with a direct link to it. Each top-level bullet in the canvas is treated as a question, with the bullets nested under it as the answer. Needs an AI key and a user token.
+Point Nephthys at your FAQ in Features: a Slack canvas (its `F...` ID), a page on a website (its address), or both. It reads them on startup and every 15 minutes. On a web page, questions are taken from headings, expandable sections and the page's FAQ data for search engines, and people are linked straight to the matching question. When a new ticket comes in, AI picks the FAQ question that answers it (if any) and replies in the thread with a direct link to it. Each top-level bullet in the canvas is treated as a question, with the bullets nested under it as the answer. Needs an AI key and a user token.
 
 If you also name the canvas question whose answer lists each event followed by its help channel, AI can tell when a question is about one specific event and replies with "hey, is this *event*? if so then ask in *channel*" (editable on the Messages page), instead of the generic events link.
 

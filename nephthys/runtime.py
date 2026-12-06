@@ -88,6 +88,7 @@ SCHEDULE_KEYS = {
     "stale.days",
     "feature.faq_matching",
     "faq.canvas_id",
+    "faq.source_url",
     "faq.refresh_minutes",
     "setup.complete",
 }
@@ -133,7 +134,7 @@ def schedule_jobs() -> None:
             next_run_time=datetime.now().astimezone(),
             id="close_stale",
         )
-    if env.transcript.faq_canvas_id:
+    if env.transcript.faq_canvas_id or env.transcript.faq_source_url:
         scheduler.add_job(
             refresh_faq_entries,
             "interval",
@@ -282,7 +283,7 @@ async def on_settings_changed(keys: set[str]) -> None:
         asyncio.get_running_loop().create_task(connect(announce=False))
     elif keys & SCHEDULE_KEYS:
         schedule_jobs()
-        if keys & {"faq.canvas_id", "feature.faq_matching"}:
+        if keys & {"faq.canvas_id", "faq.source_url", "feature.faq_matching"}:
             from nephthys.utils.faq import refresh_faq_entries
 
             asyncio.get_running_loop().create_task(refresh_faq_entries())

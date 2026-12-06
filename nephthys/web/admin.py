@@ -1163,6 +1163,24 @@ async def ai_test(req: Request, user: User) -> Response:
 
 
 @page("admin")
+async def faq_check(req: Request, user: User) -> Response:
+    """Re-read the FAQ now and say what was found."""
+    from nephthys.utils import faq
+
+    if not settings.get("feature.faq_matching"):
+        return fail("FAQ matching is switched off. Switch it on and save first.")
+    if not settings.get("faq.canvas_id") and not settings.get("faq.source_url"):
+        return fail("Set an FAQ canvas or web page and save first.")
+    await faq.refresh_faq_entries()
+    sample = [entry.question for entry in faq.faq_entries[:5]]
+    problems = {k: v for k, v in faq.last_refresh.items() if v.startswith("failed")}
+    if problems:
+        text = "; ".join(f"the {name} {why}" for name, why in problems.items())
+        return fail(f"Could not read the FAQ: {text}"[:400])
+    return ok(count=len(faq.faq_entries), sample=sample)
+
+
+@page("admin")
 async def passthrough_test(req: Request, user: User) -> Response:
     """Send a signed sample request to the passthrough URL, like Slack would."""
     from slack_sdk.signature import SignatureVerifier
