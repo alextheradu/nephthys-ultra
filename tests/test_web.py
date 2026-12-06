@@ -1594,6 +1594,91 @@ def test_messages_outside_the_help_channel_and_while_paused_are_ignored(client, 
     api(client, "/admin/save", {"values": {"bot.paused": False}})
 
 
+def test_deleting_an_unanswered_question_removes_the_bots_messages(client, slack):
+    admin(client, slack)
+    from nephthys.database.tables import BotMessage
+
+    async def recorded_replies(ticket_id: int):
+        return await BotMessage.objects().where(BotMessage.ticket == ticket_id)
+
+    def ask(ts: str):
+        slack_event(
+            client,
+            {
+                "type": "message",
+                "channel": HELP,
+                "user": "U0ASKER",
+                "text": "never mind",
+                "ts": ts,
+                "channel_type": "channel",
+            },
+        )
+        return wait_for(client, ticket_for, ts)
+
+    def delete(ts: str):
+        slack_event(
+            client,
+            {
+                "type": "message",
+                "subtype": "message_changed",
+                "channel": HELP,
+                "message": {"subtype": "tombstone", "ts": ts, "thread_ts": ts},
+                "previous_message": {"user": "U0ASKER", "ts": ts, "thread_ts": ts},
+            },
+        )
+
+    def gone(ts: str):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if run(client, ticket_for, ts) is None:
+                return True
+            time.sleep(0.05)
+        return False
+
+    # Only the bot answered: its replies and the tickets-channel message go
+    alone = "1700000410.000100"
+    ticket = ask(alone)
+    first_reply = "1700000410.000200"
+    slack.threads[alone] = [
+        {"ts": alone, "subtype": "tombstone"},
+        # Sent with the logo on it, so Slack gives no `user`
+        {"ts": first_reply, "bot_id": "B0BOT", "subtype": "bot_message"},
+        {"ts": "1700000410.000300", "user": "U0ASKER", "text": "found it"},
+    ]
+    recorded = {m.ts for m in run(client, recorded_replies, ticket.id)}
+    delete(alone)
+    assert gone(alone)
+    deleted = {(c["channel"], c["ts"]) for c in slack.called("chat.delete")}
+    assert (HELP, first_reply) in deleted
+    assert {(HELP, ts) for ts in recorded} <= deleted
+    assert ("C0TICKETS1", ticket.ticket_ts) in deleted
+    assert (HELP, "1700000410.000300") not in deleted
+
+    # A helper replied: everything stays
+    answered = "1700000420.000100"
+    ask(answered)
+    slack.threads[answered] = [
+        {"ts": answered, "subtype": "tombstone"},
+        {"ts": "1700000420.000200", "user": "U0BOT", "bot_id": "B0BOT"},
+        {"ts": "1700000420.000300", "user": "U0HELPER", "text": "try this"},
+    ]
+    before = len(slack.called("chat.delete"))
+    delete(answered)
+    time.sleep(0.4)
+    assert run(client, ticket_for, answered) is not None
+    assert len(slack.called("chat.delete")) == before
+    run(client, forget_ticket, answered)
+
+
+async def forget_ticket(ts: str):
+    from nephthys.database.tables import BotMessage, Ticket
+
+    ticket = await ticket_for(ts)
+    assert ticket is not None
+    await BotMessage.delete().where(BotMessage.ticket == ticket.id)
+    await Ticket.delete().where(Ticket.id == ticket.id)
+
+
 def test_helpers_run_macros_from_the_web_ui_in_threads(client, slack):
     admin(client, slack)
     thread = "1700000100.000100"
@@ -2587,6 +2672,8 @@ def test_past_tickets_are_imported_from_the_help_channel(client, slack):
     # Finishing setup ran it once already, on a channel with no history
     run(client, backfill.wait)
     assert settings.get("system.backfill_at")
+    assert settings.get("system.backfill_version") == backfill.VERSION
+    assert settings.get("feature.delete_cleanup") is True
     page = client.get("/admin/s/channels")
     assert "Import past tickets" in page.text and "Last finished" in page.text
 
@@ -2598,6 +2685,7 @@ def test_past_tickets_are_imported_from_the_help_channel(client, slack):
     )
     backend = f"{now - 590:.6f}"
     existing = "1700000100.000100"
+    abandoned, answered = "1630000000.000100", "1620000000.000100"
     assert run(client, ticket_for, existing) is not None
     question = {
         "ts": resolved,
@@ -2617,6 +2705,18 @@ def test_past_tickets_are_imported_from_the_help_channel(client, slack):
         {"ts": "1660000000.000100", "user": "U0X", "subtype": "channel_join"},
         question,
         {"ts": plain, "user": "U0PASTASKER", "text": "from before any bot"},
+        # Questions deleted long ago: one only the bot answered, one a helper did
+        {"ts": abandoned, "subtype": "tombstone", "user": "USLACKBOT"},
+        {"ts": answered, "subtype": "tombstone", "user": "USLACKBOT"},
+    ]
+    slack.threads[abandoned] = [
+        {"ts": abandoned, "subtype": "tombstone", "user": "USLACKBOT"},
+        {"ts": "1630000010.000000", "bot_id": "B0BOT", "subtype": "bot_message"},
+    ]
+    slack.threads[answered] = [
+        {"ts": answered, "subtype": "tombstone", "user": "USLACKBOT"},
+        {"ts": "1620000010.000000", "user": "U0BOT", "bot_id": "B0BOT"},
+        {"ts": "1620000020.000000", "user": "U0HELPER", "text": "here you go"},
     ]
     slack.threads[resolved] = [
         question,
@@ -2653,16 +2753,22 @@ def test_past_tickets_are_imported_from_the_help_channel(client, slack):
         "/admin/backfill/status", headers={"Accept": "application/json"}
     ).json()
     assert status["running"] is False and status["error"] is None, status
-    assert status["scanned"] == 5
+    assert status["scanned"] == 7
     assert status["imported"] == 3 and status["imported_open"] == 1
-    assert status["already"] == 1 and status["skipped"] == 1 and status["failed"] == 0
+    assert status["already"] == 1 and status["skipped"] == 2 and status["failed"] == 0
+    assert status["cleaned"] == 1
 
-    # It only read from Slack
+    # It posted nothing, and deleted only the bot's reply to a deleted question
     assert slack.messages == []
     assert {name for name, _ in slack.calls} <= {
         "conversations.history",
         "conversations.replies",
+        "auth.test",
+        "chat.delete",
     }
+    assert [(c["channel"], c["ts"]) for c in slack.called("chat.delete")] == [
+        (HELP, "1630000010.000000")
+    ]
 
     async def imported(ts):
         ticket = await Ticket.objects(Ticket.opened_by, Ticket.closed_by).get(

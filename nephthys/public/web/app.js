@@ -535,6 +535,7 @@ $$(".type-message").forEach(wireMessageEditor);
       `${state.already} already had a ticket`,
       `${state.skipped} not questions`,
     ];
+    if (state.cleaned) parts.push(`${state.cleaned} deleted questions tidied up`);
     if (state.failed) parts.push(`${state.failed} failed, see the log on the Status page`);
     let lead;
     if (state.running) {

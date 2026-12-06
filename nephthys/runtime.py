@@ -280,6 +280,9 @@ async def connect(announce: bool = True) -> None:
                 state.update(slack="error", slack_error=f"Socket Mode: {e}")
                 socket_handler = None
         schedule_jobs()
+        from nephthys.utils import backfill
+
+        backfill.start_if_due()
         if announce:
             try:
                 await send_heartbeat(env.transcript.heartbeat_online)

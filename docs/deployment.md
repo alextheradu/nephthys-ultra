@@ -95,8 +95,15 @@ closed tickets, credited to the last helper who replied. Threads with a 🤔 or
 a message still in the tickets channel stay open, unless nobody has written in
 them for longer than the stale limit (30 days when stale closing is off).
 Everything else is imported as closed. Nothing is posted to Slack, and running
-it again only adds what is missing. The setup wizard starts it by itself when
-you finish.
+it again only adds what is missing. It starts by itself when the bot connects,
+until one full run has finished.
+
+When someone deletes their question and nobody but the bot has answered, the
+bot deletes its own replies and the ticket, so no "This message was deleted"
+stub is left in the channel. The import does the same for questions deleted
+earlier. Threads where a helper or anyone else replied, and tickets that are
+assigned or were closed by someone, are kept. Switch this off with **Tidy up
+after deleted questions**.
 
 Then put your wording back on the Messages page, re-create any
 program-specific macros (`?shipwrights`, `?hackatime`, `?fraud` and `?identity`

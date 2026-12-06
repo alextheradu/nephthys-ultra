@@ -41,7 +41,8 @@ Slack formatting works: <code>*bold*</code>, <code>_italic_</code>, <code>&lt;ht
 {% if page_id == "channels" %}
 <section class="settings-section" id="past-tickets" data-backfill='{{ backfill | tojson_safe | forceescape }}'>
   <h2>Past tickets</h2>
-  <p>Questions asked before this database existed have no ticket, so their resolve and re-open buttons, macros and stats do not work. This reads the help channel's history and creates the missing tickets: resolved ones as closed, the rest as open. It only reads from Slack. Nothing is posted, and tickets that already exist are left alone, so it is safe to run again.</p>
+  <p>Questions asked before this database existed have no ticket, so their resolve and re-open buttons, macros and stats do not work. This reads the help channel's history and creates the missing tickets: resolved ones as closed, the rest as open. Nothing is posted, and tickets that already exist are left alone, so it is safe to run again. It starts by itself when the bot connects, until it has finished once.</p>
+  <p>Where a question was deleted and nobody but the bot answered, the bot's leftover replies are deleted as well. Switch that off with <a href="/admin/s/features#f-feature.delete_cleanup">Tidy up after deleted questions</a>.</p>
   <p class="backfill-last">{% if backfill.last_completed %}Last finished <time datetime="{{ backfill.last_completed }}">{{ backfill.last_completed[:16] | replace("T", " ") }} UTC</time>.{% else %}<strong class="bad-text">Not done yet.</strong>{% endif %}</p>
   <div class="row">
     <label class="inline">Go back <input type="number" min="1" max="3650" step="1" inputmode="numeric" placeholder="all" data-backfill-days aria-label="Days of history to import, empty for all"> days</label>

@@ -72,6 +72,7 @@ s(
     "",
     "When past tickets were last imported from Slack",
 )
+s("system.backfill_version", "int", 0, "Which import rules last ran to the end")
 s("system.seeded_macros", "bool", False, "Default macros were created")
 s("system.mcp_token_hash", "str", "", "Hash of the debug access token")
 s(
@@ -316,6 +317,15 @@ s(
     True,
     "Remove thread replies also sent to the channel",
     "Deletes the channel copy and asks the poster to keep to the thread.",
+)
+s(
+    "feature.delete_cleanup",
+    "bool",
+    True,
+    "Tidy up after deleted questions",
+    "When someone deletes their question and nobody but the bot has answered, "
+    "the bot's replies and the ticket are deleted too. Importing past tickets "
+    "does the same for questions deleted earlier.",
 )
 s(
     "feature.feedback",

@@ -37,6 +37,8 @@ OPEN_REACTION = "thinking_face"
 DEFAULT_QUIET_DAYS = 30
 MAX_REPLY_PAGES = 10
 MAX_RATE_LIMIT_WAITS = 20
+# Raise when the rules change in a way old instances should be re-run for
+VERSION = 2
 
 FATAL_ERRORS = {
     "not_in_channel": "The bot is not a member of {channel}. Invite it, then try again.",
@@ -60,6 +62,7 @@ def _fresh() -> dict[str, Any]:
         "already": 0,
         "skipped": 0,
         "failed": 0,
+        "cleaned": 0,  # threads tidied because their question had been deleted
         "error": None,
         "reached": None,  # timestamp of the oldest message looked at so far
         "started_at": None,
@@ -89,6 +92,44 @@ def start(days: int | None = None) -> bool:
     progress.update(running=True, phase="starting", started_at=time.time())
     _task = asyncio.get_running_loop().create_task(_run(days))
     return True
+
+
+def start_if_due() -> bool:
+    """Run by itself after connecting to Slack, until one run with the current
+    rules has finished. Safe to repeat: existing tickets are skipped."""
+    if settings.read_only or not env.slack_help_channel:
+        return False
+    if settings.get("system.backfill_version") >= VERSION:
+        return False
+    return start()
+
+
+async def _clean_deleted(help_channel: str, ts: str) -> bool:
+    """Tidy the thread of a question deleted before this run."""
+    from nephthys.events.message_deletion import clean_up_deleted_question
+
+    replies = [r for r in await _replies(help_channel, ts) if r.get("ts") != ts]
+    for _ in range(MAX_RATE_LIMIT_WAITS):
+        if progress["stopping"]:
+            raise ImportStopped()
+        try:
+            return await clean_up_deleted_question(
+                env.slack_client, help_channel, ts, replies=replies
+            )
+        except SlackApiError as e:
+            # Deleting is rate limited too. What is already gone is skipped.
+            if e.response.get("error") != "ratelimited":
+                raise
+            try:
+                delay = int(e.response.headers.get("Retry-After", 30))
+            except (TypeError, ValueError):
+                delay = 30
+            progress["waiting"] = True
+            try:
+                await asyncio.sleep(min(max(delay, 1), 120))
+            finally:
+                progress["waiting"] = False
+    raise RuntimeError("Slack kept rate limiting the import. Try again later.")
 
 
 def stop() -> None:
@@ -242,7 +283,9 @@ def backend_links(message: dict[str, Any], help_channel: str) -> list[str]:
     haystack = " ".join(
         str(message.get(part) or "") for part in ("text", "blocks", "attachments")
     )
-    found = re.findall(rf"/archives/{re.escape(help_channel)}/p(\d{{10}})(\d{{6}})", haystack)
+    found = re.findall(
+        rf"/archives/{re.escape(help_channel)}/p(\d{{10}})(\d{{6}})", haystack
+    )
     return [f"{seconds}.{micros}" for seconds, micros in found]
 
 
@@ -319,9 +362,7 @@ class _Users:
         self.helpers: set[str] = set()
 
     async def load(self) -> None:
-        for row in named(
-            User, await User.select(User.id, User.slack_id, User.helper)
-        ):
+        for row in named(User, await User.select(User.id, User.slack_id, User.helper)):
             self.ids[row["slack_id"]] = row["id"]
             if row["helper"]:
                 self.helpers.add(row["slack_id"])
@@ -419,6 +460,13 @@ async def _run(days: int | None) -> None:
             progress["scanned"] += 1
             progress["reached"] = ts
             try:
+                if message.get("subtype") == "tombstone":
+                    if await _clean_deleted(help_channel, ts):
+                        existing.discard(ts)
+                        progress["cleaned"] += 1
+                    else:
+                        progress["skipped"] += 1
+                    continue
                 if not question_author(message):
                     progress["skipped"] += 1
                     continue
@@ -458,7 +506,10 @@ async def _run(days: int | None) -> None:
                     )
 
         await settings.set_many(
-            {"system.backfill_at": datetime.now(UTC).isoformat(timespec="seconds")},
+            {
+                "system.backfill_at": datetime.now(UTC).isoformat(timespec="seconds"),
+                **({} if days else {"system.backfill_version": VERSION}),
+            },
             source="import",
         )
         logging.info(

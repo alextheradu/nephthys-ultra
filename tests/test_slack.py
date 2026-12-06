@@ -725,3 +725,20 @@ def test_backend_messages_are_matched_to_their_thread_by_link():
     assert backend_links(message, "C0HELP0001") == ["1700000000.000100"]
     assert backend_links(message, "C0OTHER") == []
     assert backend_links({"text": "nothing"}, "C0HELP0001") == []
+
+
+def test_a_deleted_question_is_only_cleaned_up_when_nobody_else_spoke():
+    from nephthys.events.message_deletion import someone_else_replied
+
+    def spoke(*replies):
+        return someone_else_replied(list(replies), "U0ASKER", "U0BOT", "B0BOT")
+
+    bot = {"ts": "1.1", "user": "U0BOT"}
+    with_logo = {"ts": "1.2", "bot_id": "B0BOT", "subtype": "bot_message"}
+    asker = {"ts": "1.3", "user": "U0ASKER"}
+    assert not spoke()
+    assert not spoke(bot, with_logo, asker, bot, bot)
+    assert spoke(bot, {"ts": "1.4", "user": "U0HELPER"})
+    # another app, and a macro the bot posted in a helper's name
+    assert spoke(bot, {"ts": "1.5", "bot_id": "B0OTHER"})
+    assert spoke(bot, {**with_logo, "username": "A Helper"})
